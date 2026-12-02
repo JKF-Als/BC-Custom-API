@@ -30,17 +30,30 @@ page 50342 "JKF API Items"
                 field(vendorNumber; Rec."Vendor No.") { }
                 field(vendorName; VendorName) { }
                 field(blocked; Rec.Blocked) { }
+                field(itemTrackingCode; Rec."Item Tracking Code") { }
+                field(serialTracked; SerialTracked) { }
+                field(lotTracked; LotTracked) { }
             }
         }
     }
 
     var
         VendorName: Text[100];
+        SerialTracked: Boolean;
+        LotTracked: Boolean;
 
     trigger OnAfterGetRecord()
     var
         Vendor: Record Vendor;
+        ItemTrackingCode: Record "Item Tracking Code";
     begin
+        SerialTracked := false;
+        LotTracked := false;
+        if Rec."Item Tracking Code" <> '' then
+            if ItemTrackingCode.Get(Rec."Item Tracking Code") then begin
+                SerialTracked := ItemTrackingCode."SN Specific Tracking" or ItemTrackingCode."SN Transfer Tracking" or ItemTrackingCode."SN Warehouse Tracking";
+                LotTracked := ItemTrackingCode."Lot Specific Tracking" or ItemTrackingCode."Lot Transfer Tracking" or ItemTrackingCode."Lot Warehouse Tracking";
+            end;
         VendorName := '';
         if Rec."Vendor No." <> '' then
             if Vendor.Get(Rec."Vendor No.") then

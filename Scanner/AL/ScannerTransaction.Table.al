@@ -71,6 +71,19 @@ table 50340 "JKF Scanner Transaction"
         {
             Caption = 'Pluklinjenr.';
         }
+        field(32; "Package No."; Code[20])
+        {
+            Caption = 'Pakkenr.';
+        }
+        field(33; "Serial Nos."; Text[2048])
+        {
+            Caption = 'Serienumre';
+            ToolTip = 'Serienumre der flyttes (uplanlagt flyt), adskilt af |. Ét serienr. pr. stk.';
+        }
+        field(34; "Lot No."; Code[50])
+        {
+            Caption = 'Lotnr.';
+        }
         field(40; "Document No."; Code[20])
         {
             Caption = 'Bilagsnr.';
@@ -87,6 +100,16 @@ table 50340 "JKF Scanner Transaction"
         field(52; "Processed At"; DateTime)
         {
             Caption = 'Behandlet';
+            Editable = false;
+        }
+        field(60; "Skip Line Nos."; Text[2048])
+        {
+            Caption = 'Spring linjer over';
+            ToolTip = 'Kommasepareret liste af pluklinjenumre, som allerede er scannet i appen og derfor ikke må få ny placering.';
+        }
+        field(61; "Result Text"; Text[250])
+        {
+            Caption = 'Resultat';
             Editable = false;
         }
     }

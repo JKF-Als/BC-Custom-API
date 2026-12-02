@@ -14,6 +14,17 @@ codeunit 50340 "JKF Scanner Mgt."
         NoPlaceLineErr: Label 'Der findes ingen læg-linje til linje %1 på pluk %2.', Comment = '%1 = Linjenr., %2 = Pluknr.';
         NothingToRegisterErr: Label 'Der er intet at registrere på pluk %1.', Comment = '%1 = Pluknr.';
         DocNoTok: Label 'SCN%1', Locked = true, Comment = '%1 = Løbenr.';
+        OneLineChangedTxt: Label '1 linje fik ny placering.';
+        LinesChangedTxt: Label '%1 linjer fik ny placering.', Comment = '%1 = Antal linjer';
+        NotCoveredTxt: Label 'For lidt på placeringen, og ingen anden placering har nok: %1', Comment = '%1 = Varenumre';
+        SerialCountErr: Label 'Der er skannet %1 serienumre, men der flyttes %2 stk. af vare %3.', Comment = '%1 = Antal serienumre, %2 = Antal (basis), %3 = Varenr.';
+        CountTemplateTok: Label 'JKFSCANCNT', Locked = true;
+        CountTemplateDescTxt: Label 'Scanner-app (uplanlagt optælling)';
+        QtyNegativeErr: Label 'Det optalte antal kan ikke være negativt.';
+        CountTrackedErr: Label 'Vare %1 har serie-/lotnumre. Uplanlagt optælling af sporede varer understøttes ikke endnu.', Comment = '%1 = Varenr.';
+        CountNoDiffTxt: Label 'Ingen difference: %1 %2 på %3.', Comment = '%1 = Antal, %2 = Enhed, %3 = Placering';
+        CountPostedTxt: Label 'Optalt %1 %2 på %3 (var %4). Reguleret med %5.', Comment = '%1 = Optalt, %2 = Enhed, %3 = Placering, %4 = Beregnet, %5 = Difference';
+        SerialTwiceErr: Label 'Serienummer %1 er skannet mere end én gang.', Comment = '%1 = Serienr.';
 
     /// <summary>Kaldes fra API'et når appen POST'er en transaktion.</summary>
     procedure Process(var ScannerTrans: Record "JKF Scanner Transaction")
@@ -25,8 +36,70 @@ codeunit 50340 "JKF Scanner Mgt."
                 ValidatePickLine(ScannerTrans);
             ScannerTrans.Type::PickRegister:
                 RegisterPick(ScannerTrans);
+            ScannerTrans.Type::ChangeDefaultBin:
+                ChangeDefaultBin(ScannerTrans);
+            ScannerTrans.Type::PickRefreshBins:
+                RefreshPickBins(ScannerTrans);
+            ScannerTrans.Type::UnplannedCount:
+                PostUnplannedCount(ScannerTrans);
         end;
     end;
+
+    #region Skift standardplacering
+    /// <summary>
+    /// Samme logik som Tasklet-tilretningen "ChangeItemDefaultBin_EVAS" fra Elbek &amp; Vejrup:
+    /// nuværende standardplacering mister Standard og Fast, den nye placering bliver Standard
+    /// (placeringsindhold oprettes, hvis det ikke findes).
+    /// </summary>
+    local procedure ChangeDefaultBin(var ScannerTrans: Record "JKF Scanner Transaction")
+    var
+        Bin: Record Bin;
+        BinContent: Record "Bin Content";
+    begin
+        ScannerTrans.TestField("Location Code");
+        ScannerTrans.TestField("Item No.");
+        ScannerTrans.TestField("New Bin Code");
+        Bin.Get(ScannerTrans."Location Code", ScannerTrans."New Bin Code");
+
+        // Fjern nuværende standard
+        BinContent.SetRange("Location Code", ScannerTrans."Location Code");
+        BinContent.SetRange("Item No.", ScannerTrans."Item No.");
+        BinContent.SetRange("Variant Code", ScannerTrans."Variant Code");
+        BinContent.SetRange(Default, true);
+        if BinContent.FindFirst() then begin
+            ScannerTrans."Bin Code" := BinContent."Bin Code";
+            if BinContent."Bin Code" = ScannerTrans."New Bin Code" then
+                exit; // allerede standard
+            BinContent.Validate(Default, false);
+            BinContent.Validate(Fixed, false);
+            BinContent.Modify();
+        end;
+
+        // Sæt ny standard
+        BinContent.Reset();
+        BinContent.SetRange("Location Code", ScannerTrans."Location Code");
+        BinContent.SetRange("Bin Code", ScannerTrans."New Bin Code");
+        BinContent.SetRange("Item No.", ScannerTrans."Item No.");
+        BinContent.SetRange("Variant Code", ScannerTrans."Variant Code");
+        if BinContent.FindFirst() then begin
+            BinContent.Validate(Default, true);
+            BinContent.Modify();
+        end else begin
+            Clear(BinContent);
+            BinContent.Init();
+            BinContent.Validate("Location Code", ScannerTrans."Location Code");
+            BinContent.Validate("Bin Code", ScannerTrans."New Bin Code");
+            BinContent.Validate("Item No.", ScannerTrans."Item No.");
+            BinContent.Validate("Variant Code", ScannerTrans."Variant Code");
+            BinContent.Validate(Default, true);
+            BinContent.Insert(true);
+        end;
+
+        ScannerTrans.Status := ScannerTrans.Status::Processed;
+        ScannerTrans."Processed At" := CurrentDateTime();
+        ScannerTrans.Modify();
+    end;
+    #endregion
 
     #region Uplanlagt flyt
     local procedure PostUnplannedMove(var ScannerTrans: Record "JKF Scanner Transaction")
@@ -71,12 +144,124 @@ codeunit 50340 "JKF Scanner Mgt."
         ItemJnlLine.Validate(Quantity, ScannerTrans.Quantity);
         ItemJnlLine.Insert(true);
 
+        // Varesporing: serienumre (ét pr. stk.) og/eller lotnr. – samme nr. på fra og til.
+        AddItemTracking(ItemJnlLine, ScannerTrans);
+
         // Standard-bogføring: laver både vareposter og lagerposter (placeringer).
         Codeunit.Run(Codeunit::"Item Jnl.-Post Batch", ItemJnlLine);
 
         ScannerTrans.Status := ScannerTrans.Status::Processed;
         ScannerTrans."Processed At" := CurrentDateTime();
         ScannerTrans.Modify();
+    end;
+
+    local procedure AddItemTracking(ItemJnlLine: Record "Item Journal Line"; ScannerTrans: Record "JKF Scanner Transaction")
+    var
+        ReservEntry: Record "Reservation Entry";
+        SerialNos: List of [Code[50]];
+        SerialNo: Code[50];
+        Part: Text;
+        LotNo: Code[50];
+    begin
+        foreach Part in ScannerTrans."Serial Nos.".Split('|') do
+            if Part.Trim() <> '' then begin
+                SerialNo := CopyStr(UpperCase(Part.Trim()), 1, MaxStrLen(SerialNo));
+                if SerialNos.Contains(SerialNo) then
+                    Error(SerialTwiceErr, SerialNo);
+                SerialNos.Add(SerialNo);
+            end;
+
+        if SerialNos.Count() > 0 then begin
+            if SerialNos.Count() <> ItemJnlLine."Quantity (Base)" then
+                Error(SerialCountErr, SerialNos.Count(), ItemJnlLine."Quantity (Base)", ItemJnlLine."Item No.");
+            foreach SerialNo in SerialNos do begin
+                LotNo := ScannerTrans."Lot No.";
+                if LotNo = '' then
+                    LotNo := FindLotForSerial(ItemJnlLine, SerialNo);
+                CreateTrackingEntry(ItemJnlLine, SerialNo, LotNo, 1);
+            end;
+        end else
+            if ScannerTrans."Lot No." <> '' then
+                CreateTrackingEntry(ItemJnlLine, '', ScannerTrans."Lot No.", ItemJnlLine."Quantity (Base)")
+            else
+                exit;
+
+        // Omposteringskladde: nyt serie-/lotnr. = det gamle (vi flytter kun placering).
+        ReservEntry.SetRange("Source Type", Database::"Item Journal Line");
+        ReservEntry.SetRange("Source Subtype", ItemJnlLine."Entry Type".AsInteger());
+        ReservEntry.SetRange("Source ID", ItemJnlLine."Journal Template Name");
+        ReservEntry.SetRange("Source Batch Name", ItemJnlLine."Journal Batch Name");
+        ReservEntry.SetRange("Source Ref. No.", ItemJnlLine."Line No.");
+        if ReservEntry.FindSet(true) then
+            repeat
+                ReservEntry."New Serial No." := ReservEntry."Serial No.";
+                ReservEntry."New Lot No." := ReservEntry."Lot No.";
+                ReservEntry."Expiration Date" := FindExpirationDate(ItemJnlLine, ReservEntry."Serial No.", ReservEntry."Lot No.");
+                ReservEntry."New Expiration Date" := ReservEntry."Expiration Date";
+                ReservEntry.Modify();
+            until ReservEntry.Next() = 0;
+    end;
+
+    local procedure CreateTrackingEntry(ItemJnlLine: Record "Item Journal Line"; SerialNo: Code[50]; LotNo: Code[50]; QtyBase: Decimal)
+    var
+        ForReservEntry: Record "Reservation Entry";
+        CreateReservEntry: Codeunit "Create Reserv. Entry";
+    begin
+        ForReservEntry."Serial No." := SerialNo;
+        ForReservEntry."Lot No." := LotNo;
+        CreateReservEntry.CreateReservEntryFor(
+            Database::"Item Journal Line", ItemJnlLine."Entry Type".AsInteger(),
+            ItemJnlLine."Journal Template Name", ItemJnlLine."Journal Batch Name", 0, ItemJnlLine."Line No.",
+            ItemJnlLine."Qty. per Unit of Measure", Round(QtyBase / ItemJnlLine."Qty. per Unit of Measure", 0.00001), QtyBase,
+            ForReservEntry);
+        CreateReservEntry.CreateEntry(
+            ItemJnlLine."Item No.", ItemJnlLine."Variant Code", ItemJnlLine."Location Code",
+            ItemJnlLine.Description, 0D, 0D, 0, ForReservEntry."Reservation Status"::Prospect);
+    end;
+
+    /// <summary>Lotnr. for et serienr. på fra-placeringen (varer med både serie- og lotnr.).</summary>
+    local procedure FindLotForSerial(ItemJnlLine: Record "Item Journal Line"; SerialNo: Code[50]): Code[50]
+    var
+        WhseEntry: Record "Warehouse Entry";
+        ItemLedgEntry: Record "Item Ledger Entry";
+    begin
+        WhseEntry.SetRange("Item No.", ItemJnlLine."Item No.");
+        WhseEntry.SetRange("Variant Code", ItemJnlLine."Variant Code");
+        WhseEntry.SetRange("Location Code", ItemJnlLine."Location Code");
+        if ItemJnlLine."Bin Code" <> '' then
+            WhseEntry.SetRange("Bin Code", ItemJnlLine."Bin Code");
+        WhseEntry.SetRange("Serial No.", SerialNo);
+        WhseEntry.SetFilter("Lot No.", '<>%1', '');
+        if WhseEntry.FindLast() then
+            exit(WhseEntry."Lot No.");
+
+        ItemLedgEntry.SetRange("Item No.", ItemJnlLine."Item No.");
+        ItemLedgEntry.SetRange("Variant Code", ItemJnlLine."Variant Code");
+        ItemLedgEntry.SetRange("Location Code", ItemJnlLine."Location Code");
+        ItemLedgEntry.SetRange("Serial No.", SerialNo);
+        ItemLedgEntry.SetRange(Open, true);
+        ItemLedgEntry.SetRange(Positive, true);
+        if ItemLedgEntry.FindFirst() then
+            exit(ItemLedgEntry."Lot No.");
+        exit('');
+    end;
+
+    local procedure FindExpirationDate(ItemJnlLine: Record "Item Journal Line"; SerialNo: Code[50]; LotNo: Code[50]): Date
+    var
+        ItemLedgEntry: Record "Item Ledger Entry";
+    begin
+        ItemLedgEntry.SetRange("Item No.", ItemJnlLine."Item No.");
+        ItemLedgEntry.SetRange("Variant Code", ItemJnlLine."Variant Code");
+        ItemLedgEntry.SetRange("Location Code", ItemJnlLine."Location Code");
+        ItemLedgEntry.SetRange(Open, true);
+        ItemLedgEntry.SetRange(Positive, true);
+        if SerialNo <> '' then
+            ItemLedgEntry.SetRange("Serial No.", SerialNo);
+        if LotNo <> '' then
+            ItemLedgEntry.SetRange("Lot No.", LotNo);
+        if ItemLedgEntry.FindFirst() then
+            exit(ItemLedgEntry."Expiration Date");
+        exit(0D);
     end;
 
     local procedure CheckLocation(LocationCode: Code[10])
@@ -117,6 +302,149 @@ codeunit 50340 "JKF Scanner Mgt."
     end;
     #endregion
 
+    #region Uplanlagt optælling
+    /// <summary>
+    /// Som Tasklet: varen tælles på én placering, og forskellen til det beregnede antal bogføres
+    /// straks via en lageropgørelseskladde (opreguleringer/nedreguleringer med placering).
+    /// Quantity = optalt antal (i enheden), Result Text = besked til appen.
+    /// </summary>
+    local procedure PostUnplannedCount(var ScannerTrans: Record "JKF Scanner Transaction")
+    var
+        Item: Record Item;
+        ItemJnlLine: Record "Item Journal Line";
+        UnitOfMeasureCode: Code[10];
+        QtyPerUoM: Decimal;
+        CalcQty: Decimal;
+    begin
+        ScannerTrans.TestField("Item No.");
+        ScannerTrans.TestField("Location Code");
+        if ScannerTrans.Quantity < 0 then
+            Error(QtyNegativeErr);
+        CheckLocation(ScannerTrans."Location Code");
+        Item.Get(ScannerTrans."Item No.");
+        if IsItemTracked(Item) then
+            Error(CountTrackedErr, Item."No.");
+
+        UnitOfMeasureCode := ScannerTrans."Unit of Measure Code";
+        if UnitOfMeasureCode = '' then
+            UnitOfMeasureCode := Item."Base Unit of Measure";
+        QtyPerUoM := GetQtyPerUoM(Item, UnitOfMeasureCode);
+        CalcQty := Round(CalcQtyOnBinBase(ScannerTrans, UnitOfMeasureCode) / QtyPerUoM, 0.00001);
+
+        ScannerTrans."Document No." := StrSubstNo(DocNoTok, ScannerTrans."Entry No.");
+        ScannerTrans."Unit of Measure Code" := UnitOfMeasureCode;
+
+        if CalcQty = ScannerTrans.Quantity then begin
+            ScannerTrans."Result Text" := CopyStr(StrSubstNo(CountNoDiffTxt, Format(ScannerTrans.Quantity), UnitOfMeasureCode, ScannerTrans."Bin Code"), 1, MaxStrLen(ScannerTrans."Result Text"));
+            ScannerTrans.Status := ScannerTrans.Status::Processed;
+            ScannerTrans."Processed At" := CurrentDateTime();
+            ScannerTrans.Modify();
+            exit;
+        end;
+
+        EnsureCountBatch();
+        ItemJnlLine.SetRange("Journal Template Name", CountTemplateTok);
+        ItemJnlLine.SetRange("Journal Batch Name", ReclassBatchTok);
+        ItemJnlLine.DeleteAll(true);
+
+        ItemJnlLine.Init();
+        ItemJnlLine."Journal Template Name" := CountTemplateTok;
+        ItemJnlLine."Journal Batch Name" := ReclassBatchTok;
+        ItemJnlLine."Line No." := 10000;
+        ItemJnlLine.Validate("Posting Date", WorkDate());
+        ItemJnlLine.Validate("Document No.", ScannerTrans."Document No.");
+        ItemJnlLine.Validate("Item No.", ScannerTrans."Item No.");
+        if ScannerTrans."Variant Code" <> '' then
+            ItemJnlLine.Validate("Variant Code", ScannerTrans."Variant Code");
+        ItemJnlLine.Validate("Location Code", ScannerTrans."Location Code");
+        if ScannerTrans."Bin Code" <> '' then
+            ItemJnlLine.Validate("Bin Code", ScannerTrans."Bin Code");
+        ItemJnlLine.Validate("Unit of Measure Code", UnitOfMeasureCode);
+        ItemJnlLine."Phys. Inventory" := true;
+        ItemJnlLine.Validate("Qty. (Calculated)", CalcQty);
+        ItemJnlLine.Validate("Qty. (Phys. Inventory)", ScannerTrans.Quantity);
+        ItemJnlLine.Insert(true);
+
+        Codeunit.Run(Codeunit::"Item Jnl.-Post Batch", ItemJnlLine);
+
+        ScannerTrans."Result Text" := CopyStr(StrSubstNo(CountPostedTxt, Format(ScannerTrans.Quantity), UnitOfMeasureCode, ScannerTrans."Bin Code", Format(CalcQty), Format(ScannerTrans.Quantity - CalcQty)), 1, MaxStrLen(ScannerTrans."Result Text"));
+        ScannerTrans.Status := ScannerTrans.Status::Processed;
+        ScannerTrans."Processed At" := CurrentDateTime();
+        ScannerTrans.Modify();
+    end;
+
+    /// <summary>Beholdning (basisenhed) for vare/variant/enhed på placeringen – eller på lokationen uden placeringer.</summary>
+    local procedure CalcQtyOnBinBase(ScannerTrans: Record "JKF Scanner Transaction"; UnitOfMeasureCode: Code[10]): Decimal
+    var
+        WhseEntry: Record "Warehouse Entry";
+        ItemLedgEntry: Record "Item Ledger Entry";
+    begin
+        if ScannerTrans."Bin Code" <> '' then begin
+            WhseEntry.SetRange("Item No.", ScannerTrans."Item No.");
+            WhseEntry.SetRange("Bin Code", ScannerTrans."Bin Code");
+            WhseEntry.SetRange("Location Code", ScannerTrans."Location Code");
+            WhseEntry.SetRange("Variant Code", ScannerTrans."Variant Code");
+            WhseEntry.SetRange("Unit of Measure Code", UnitOfMeasureCode);
+            WhseEntry.CalcSums("Qty. (Base)");
+            exit(WhseEntry."Qty. (Base)");
+        end;
+        ItemLedgEntry.SetRange("Item No.", ScannerTrans."Item No.");
+        ItemLedgEntry.SetRange("Location Code", ScannerTrans."Location Code");
+        ItemLedgEntry.SetRange("Variant Code", ScannerTrans."Variant Code");
+        ItemLedgEntry.CalcSums(Quantity);
+        exit(ItemLedgEntry.Quantity);
+    end;
+
+    local procedure GetQtyPerUoM(Item: Record Item; UnitOfMeasureCode: Code[10]): Decimal
+    var
+        ItemUoM: Record "Item Unit of Measure";
+    begin
+        if ItemUoM.Get(Item."No.", UnitOfMeasureCode) then
+            if ItemUoM."Qty. per Unit of Measure" <> 0 then
+                exit(ItemUoM."Qty. per Unit of Measure");
+        exit(1);
+    end;
+
+    local procedure IsItemTracked(Item: Record Item): Boolean
+    var
+        ItemTrackingCode: Record "Item Tracking Code";
+    begin
+        if Item."Item Tracking Code" = '' then
+            exit(false);
+        if not ItemTrackingCode.Get(Item."Item Tracking Code") then
+            exit(false);
+        exit(
+            ItemTrackingCode."SN Specific Tracking" or ItemTrackingCode."SN Warehouse Tracking" or
+            ItemTrackingCode."Lot Specific Tracking" or ItemTrackingCode."Lot Warehouse Tracking");
+    end;
+
+    local procedure EnsureCountBatch()
+    var
+        ItemJnlTemplate: Record "Item Journal Template";
+        ItemJnlBatch: Record "Item Journal Batch";
+        SourceCodeSetup: Record "Source Code Setup";
+    begin
+        if not ItemJnlTemplate.Get(CountTemplateTok) then begin
+            if SourceCodeSetup.Get() then;
+            ItemJnlTemplate.Init();
+            ItemJnlTemplate.Name := CountTemplateTok;
+            ItemJnlTemplate.Description := CountTemplateDescTxt;
+            ItemJnlTemplate.Validate(Type, ItemJnlTemplate.Type::"Phys. Inventory");
+            ItemJnlTemplate."Source Code" := SourceCodeSetup."Phys. Inventory Journal";
+            ItemJnlTemplate.Insert(true);
+        end;
+        if not ItemJnlBatch.Get(CountTemplateTok, ReclassBatchTok) then begin
+            ItemJnlBatch.Init();
+            ItemJnlBatch."Journal Template Name" := CountTemplateTok;
+            ItemJnlBatch.Name := ReclassBatchTok;
+            ItemJnlBatch.Description := CountTemplateDescTxt;
+            ItemJnlBatch."No. Series" := '';
+            ItemJnlBatch."Posting No. Series" := '';
+            ItemJnlBatch.Insert(true);
+        end;
+    end;
+    #endregion
+
     #region Pluk
     local procedure ValidatePickLine(var ScannerTrans: Record "JKF Scanner Transaction")
     var
@@ -129,6 +457,8 @@ codeunit 50340 "JKF Scanner Mgt."
             Error(NotTakeLineErr, TakeLine."Line No.", TakeLine."No.");
         if ScannerTrans.Quantity > TakeLine."Qty. Outstanding" then
             Error(TooMuchErr, TakeLine."Qty. Outstanding", TakeLine."Item No.", TakeLine."Line No.");
+        if ScannerTrans."Package No." <> '' then
+            ScannerTrans."Package No." := CopyStr(UpperCase(ScannerTrans."Package No."), 1, MaxStrLen(ScannerTrans."Package No."));
         ScannerTrans."Item No." := TakeLine."Item No.";
         ScannerTrans."Location Code" := TakeLine."Location Code";
         if ScannerTrans."Bin Code" = '' then
@@ -167,7 +497,7 @@ codeunit 50340 "JKF Scanner Mgt."
         if PendingTrans.FindSet() then
             repeat
                 TakeLine.Get(TakeLine."Activity Type"::Pick, WhseActivHeader."No.", PendingTrans."Activity Line No.");
-                AddQtyToHandle(TakeLine, PendingTrans.Quantity);
+                AddQtyToHandle(TakeLine, PendingTrans.Quantity, PendingTrans."Package No.");
             until PendingTrans.Next() = 0;
 
         // 3) Registrér med standard-codeunit.
@@ -189,16 +519,33 @@ codeunit 50340 "JKF Scanner Mgt."
         ScannerTrans.Modify();
     end;
 
-    local procedure AddQtyToHandle(var TakeLine: Record "Warehouse Activity Line"; Qty: Decimal)
+    local procedure AddQtyToHandle(var TakeLine: Record "Warehouse Activity Line"; Qty: Decimal; PackageNo: Code[20])
     var
         PlaceLine: Record "Warehouse Activity Line";
     begin
         if TakeLine."Qty. to Handle" + Qty > TakeLine."Qty. Outstanding" then
             Error(TooMuchErr, TakeLine."Qty. Outstanding", TakeLine."Item No.", TakeLine."Line No.");
         TakeLine.Validate("Qty. to Handle", TakeLine."Qty. to Handle" + Qty);
+        // Pakkenr. (Tasklet-tilretning "Mobile WMS Pick Mgt_EVAS"): gemmes på pluklinjen
+        if PackageNo <> '' then
+            TakeLine.Validate("Package No._EVAS", PackageNo);
         TakeLine.Modify(true);
 
-        // Læg-linjen er den første efterfølgende læg-linje for samme kildelinje.
+        if not FindPlaceLine(TakeLine, PlaceLine) then
+            Error(NoPlaceLineErr, TakeLine."Line No.", TakeLine."No.");
+        if PlaceLine."Qty. per Unit of Measure" = TakeLine."Qty. per Unit of Measure" then
+            PlaceLine.Validate("Qty. to Handle", TakeLine."Qty. to Handle")
+        else
+            PlaceLine.Validate("Qty. to Handle", Round(TakeLine."Qty. to Handle (Base)" / PlaceLine."Qty. per Unit of Measure", 0.00001));
+        if PackageNo <> '' then
+            PlaceLine.Validate("Package No._EVAS", PackageNo);
+        PlaceLine.Modify(true);
+    end;
+
+    /// <summary>Læg-linjen er den første efterfølgende læg-linje for samme kildelinje.</summary>
+    local procedure FindPlaceLine(TakeLine: Record "Warehouse Activity Line"; var PlaceLine: Record "Warehouse Activity Line"): Boolean
+    begin
+        PlaceLine.Reset();
         PlaceLine.SetRange("Activity Type", TakeLine."Activity Type");
         PlaceLine.SetRange("No.", TakeLine."No.");
         PlaceLine.SetFilter("Line No.", '>%1', TakeLine."Line No.");
@@ -210,13 +557,204 @@ codeunit 50340 "JKF Scanner Mgt."
         PlaceLine.SetRange("Whse. Document No.", TakeLine."Whse. Document No.");
         PlaceLine.SetRange("Whse. Document Line No.", TakeLine."Whse. Document Line No.");
         PlaceLine.SetRange("Breakbulk No.", TakeLine."Breakbulk No.");
-        if not PlaceLine.FindFirst() then
-            Error(NoPlaceLineErr, TakeLine."Line No.", TakeLine."No.");
-        if PlaceLine."Qty. per Unit of Measure" = TakeLine."Qty. per Unit of Measure" then
-            PlaceLine.Validate("Qty. to Handle", TakeLine."Qty. to Handle")
+        exit(PlaceLine.FindFirst());
+    end;
+    #endregion
+
+    #region Opdater placeringer på pluk
+    /// <summary>
+    /// Plukket kan være oprettet dagen før, og varerne kan være flyttet siden. Tag-linjer, hvis
+    /// placering ikke længere har nok tilgængeligt, får ny placering: først varens standardplacering
+    /// (hvis den har nok), ellers den placering med mest tilgængeligt (hvis den har nok).
+    /// Linjer der stadig kan plukkes hvor de står, røres ikke.
+    /// Springes over: linjer appen allerede har scannet (Skip Line Nos.), delvist håndterede linjer,
+    /// linjer med lot/serie/pakke og nedbrydningslinjer.
+    /// Resultat: Quantity = antal ændrede linjer, Result Text = besked til appen.
+    /// </summary>
+    local procedure RefreshPickBins(var ScannerTrans: Record "JKF Scanner Transaction")
+    var
+        WhseActivHeader: Record "Warehouse Activity Header";
+        Location: Record Location;
+        TakeLine: Record "Warehouse Activity Line";
+        LineNos: List of [Integer];
+        SkipLineNos: List of [Integer];
+        LineNo: Integer;
+        NewBinCode: Code[20];
+        Changed: Integer;
+        NotCovered: Integer;
+        NotCoveredItems: Text;
+        Result: Text;
+    begin
+        WhseActivHeader.Get(WhseActivHeader.Type::Pick, ScannerTrans."Activity No.");
+        ScannerTrans."Location Code" := WhseActivHeader."Location Code";
+        Location.Get(WhseActivHeader."Location Code");
+
+        if Location."Bin Mandatory" and not Location."Directed Put-away and Pick" then begin
+            ParseLineNos(ScannerTrans."Skip Line Nos.", SkipLineNos);
+
+            // Saml linjenumre først, så ændring af placering ikke forstyrrer løkken.
+            TakeLine.SetRange("Activity Type", TakeLine."Activity Type"::Pick);
+            TakeLine.SetRange("No.", WhseActivHeader."No.");
+            TakeLine.SetRange("Action Type", TakeLine."Action Type"::Take);
+            TakeLine.SetFilter("Qty. Outstanding", '>0');
+            if TakeLine.FindSet() then
+                repeat
+                    if not SkipLineNos.Contains(TakeLine."Line No.") then
+                        LineNos.Add(TakeLine."Line No.");
+                until TakeLine.Next() = 0;
+
+            foreach LineNo in LineNos do begin
+                TakeLine.Get(TakeLine."Activity Type"::Pick, WhseActivHeader."No.", LineNo);
+                if CanChangeBin(TakeLine) then
+                    if AvailToTake(TakeLine, TakeLine."Bin Code") < TakeLine."Qty. Outstanding (Base)" then
+                        if FindBetterBin(TakeLine, Location, NewBinCode) then begin
+                            TakeLine.Validate("Bin Code", NewBinCode);
+                            TakeLine.Modify(true);
+                            Changed += 1;
+                        end else begin
+                            NotCovered += 1;
+                            if StrPos(NotCoveredItems, TakeLine."Item No.") = 0 then begin
+                                if NotCoveredItems <> '' then
+                                    NotCoveredItems += ', ';
+                                NotCoveredItems += TakeLine."Item No.";
+                            end;
+                        end;
+            end;
+        end;
+
+        if Changed = 1 then
+            Result := OneLineChangedTxt
         else
-            PlaceLine.Validate("Qty. to Handle", Round(TakeLine."Qty. to Handle (Base)" / PlaceLine."Qty. per Unit of Measure", 0.00001));
-        PlaceLine.Modify(true);
+            if Changed > 1 then
+                Result := StrSubstNo(LinesChangedTxt, Changed);
+        if NotCovered > 0 then begin
+            if Result <> '' then
+                Result += ' ';
+            Result += StrSubstNo(NotCoveredTxt, NotCoveredItems);
+        end;
+
+        ScannerTrans.Quantity := Changed;
+        ScannerTrans."Result Text" := CopyStr(Result, 1, MaxStrLen(ScannerTrans."Result Text"));
+        ScannerTrans.Status := ScannerTrans.Status::Processed;
+        ScannerTrans."Processed At" := CurrentDateTime();
+        ScannerTrans.Modify();
+    end;
+
+    local procedure CanChangeBin(TakeLine: Record "Warehouse Activity Line"): Boolean
+    begin
+        exit(
+            (TakeLine."Item No." <> '') and
+            (TakeLine."Qty. Handled (Base)" = 0) and
+            (TakeLine."Breakbulk No." = 0) and
+            (TakeLine."Lot No." = '') and
+            (TakeLine."Serial No." = '') and
+            (TakeLine."Package No." = ''));
+    end;
+
+    /// <summary>
+    /// Hvad der kan tages fra placeringen (basisenhed) for linjens vare/variant/enhed:
+    /// lagerposter minus andre åbne tag-linjer på placeringen. Linjen selv tæller ikke med.
+    /// </summary>
+    local procedure AvailToTake(TakeLine: Record "Warehouse Activity Line"; BinCode: Code[20]): Decimal
+    var
+        WhseEntry: Record "Warehouse Entry";
+        OtherTake: Record "Warehouse Activity Line";
+        Qty: Decimal;
+    begin
+        if BinCode = '' then
+            exit(0);
+        WhseEntry.SetRange("Item No.", TakeLine."Item No.");
+        WhseEntry.SetRange("Bin Code", BinCode);
+        WhseEntry.SetRange("Location Code", TakeLine."Location Code");
+        WhseEntry.SetRange("Variant Code", TakeLine."Variant Code");
+        WhseEntry.SetRange("Unit of Measure Code", TakeLine."Unit of Measure Code");
+        WhseEntry.CalcSums("Qty. (Base)");
+        Qty := WhseEntry."Qty. (Base)";
+
+        OtherTake.SetRange("Item No.", TakeLine."Item No.");
+        OtherTake.SetRange("Bin Code", BinCode);
+        OtherTake.SetRange("Location Code", TakeLine."Location Code");
+        OtherTake.SetRange("Action Type", OtherTake."Action Type"::Take);
+        OtherTake.SetRange("Variant Code", TakeLine."Variant Code");
+        OtherTake.SetRange("Unit of Measure Code", TakeLine."Unit of Measure Code");
+        OtherTake.CalcSums("Qty. Outstanding (Base)");
+        Qty -= OtherTake."Qty. Outstanding (Base)";
+
+        if TakeLine."Bin Code" = BinCode then
+            Qty += TakeLine."Qty. Outstanding (Base)";
+        exit(Qty);
+    end;
+
+    local procedure FindBetterBin(TakeLine: Record "Warehouse Activity Line"; Location: Record Location; var NewBinCode: Code[20]): Boolean
+    var
+        BinContent: Record "Bin Content";
+        PlaceLine: Record "Warehouse Activity Line";
+        PlaceBinCode: Code[20];
+        Avail: Decimal;
+        BestAvail: Decimal;
+        BestBinCode: Code[20];
+    begin
+        NewBinCode := '';
+        if FindPlaceLine(TakeLine, PlaceLine) then
+            PlaceBinCode := PlaceLine."Bin Code";
+
+        BinContent.SetRange("Location Code", TakeLine."Location Code");
+        BinContent.SetRange("Item No.", TakeLine."Item No.");
+        BinContent.SetRange("Variant Code", TakeLine."Variant Code");
+        BinContent.SetRange("Unit of Measure Code", TakeLine."Unit of Measure Code");
+        BinContent.SetFilter("Bin Code", '<>%1', TakeLine."Bin Code");
+        if not BinContent.FindSet() then
+            exit(false);
+        repeat
+            if IsPickableBin(BinContent, Location, PlaceBinCode) then begin
+                Avail := AvailToTake(TakeLine, BinContent."Bin Code");
+                if Avail >= TakeLine."Qty. Outstanding (Base)" then begin
+                    if BinContent.Default then begin
+                        NewBinCode := BinContent."Bin Code";
+                        exit(true);
+                    end;
+                    if Avail > BestAvail then begin
+                        BestAvail := Avail;
+                        BestBinCode := BinContent."Bin Code";
+                    end;
+                end;
+            end;
+        until BinContent.Next() = 0;
+
+        NewBinCode := BestBinCode;
+        exit(NewBinCode <> '');
+    end;
+
+    local procedure IsPickableBin(BinContent: Record "Bin Content"; Location: Record Location; PlaceBinCode: Code[20]): Boolean
+    var
+        Bin: Record Bin;
+        BinType: Record "Bin Type";
+    begin
+        if BinContent."Bin Code" in ['', PlaceBinCode, Location."Shipment Bin Code", Location."Receipt Bin Code"] then
+            exit(false);
+        if BinContent.Dedicated then
+            exit(false);
+        if BinContent."Block Movement" in [BinContent."Block Movement"::Outbound, BinContent."Block Movement"::All] then
+            exit(false);
+        if not Bin.Get(BinContent."Location Code", BinContent."Bin Code") then
+            exit(false);
+        if Bin."Block Movement" in [Bin."Block Movement"::Outbound, Bin."Block Movement"::All] then
+            exit(false);
+        if Bin."Bin Type Code" <> '' then
+            if BinType.Get(Bin."Bin Type Code") then
+                if not BinType.Pick then
+                    exit(false);
+        exit(true);
+    end;
+
+    local procedure ParseLineNos(LineNosText: Text; var LineNos: List of [Integer])
+    var
+        Part: Text;
+        LineNo: Integer;
+    begin
+        foreach Part in LineNosText.Split(',') do
+            if Evaluate(LineNo, Part.Trim()) then
+                LineNos.Add(LineNo);
     end;
     #endregion
 }

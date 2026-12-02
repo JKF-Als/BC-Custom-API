@@ -75,5 +75,10 @@ page 50343 "JKF API Picks"
                 if Location.Get(WhseActivLine."Destination No.") then
                     DestinationName := Location.Name;
         end;
+
+        // Tasklet-tilretning (DisplayLineMgt_EVAS): kundenavn fra salgsordren
+        Rec.CalcFields("Customer Name_EVAS");
+        if Rec."Customer Name_EVAS" <> '' then
+            DestinationName := Rec."Customer Name_EVAS";
     end;
 }

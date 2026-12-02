@@ -14,4 +14,16 @@ enum 50340 "JKF Scanner Trans. Type"
     {
         Caption = 'Registrer pluk';
     }
+    value(3; ChangeDefaultBin)
+    {
+        Caption = 'Skift standardplacering';
+    }
+    value(4; PickRefreshBins)
+    {
+        Caption = 'Opdater placeringer på pluk';
+    }
+    value(5; UnplannedCount)
+    {
+        Caption = 'Uplanlagt optælling';
+    }
 }

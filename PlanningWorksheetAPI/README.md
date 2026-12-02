@@ -43,3 +43,29 @@ Begge rapporter kører med `UseRequestPage(false)`. `Message` ignoreres i API-ka
 1. Udgiv appen i Robex_test.
 2. Tildel `JKF PLAN API` og de nødvendige planlægnings-/indkøbsrettigheder til assistentens bruger.
 3. Tilføj de to API-sider til MCP-konfigurationen **test** (Model Context Protocol Server Configurations), og tillad *Modify* på `planningLines` og bundne handlinger på `planningBatches`.
+
+## Kladden MANKO (mankoliste, fra version 1.0.0.61)
+
+Ren læsekladde til Lones mankoliste. Oprettes automatisk ved installation/opgradering i samme skabelon som AI (beskrivelse "Lone – mankoliste (må ikke føres ud)").
+
+Forløb hver morgen:
+
+1. `POST planningBatches({MANKO-id})/Microsoft.NAV.clearLines` (én gang)
+2. `POST planningBatches({MANKO-id})/Microsoft.NAV.calculatePlan` pr. gruppe, fx `{ "vendorFilter": "5322|5083", "locationFilter": "", "startDate": "...", "endDate": "..." }` (højst 25 kreditorer og 62 dage)
+3. `GET planningLines?$filter=journalBatchName eq 'MANKO'`
+
+`calculatePlan` sletter ikke hele kladden, kun de eksisterende linjer for de varer, der beregnes. Grupper med forskellige kreditorer sletter derfor ikke hinanden, og `keepExisting` er ikke nødvendig.
+
+Regler (kode, ikke kun prompt):
+
+- `clearLines` er kun tilladt for MANKO. `carryOutAcceptedPurchaseLines` afvises for MANKO.
+- Kreditorfilter for MANKO: kun numre adskilt af `|`, højst 25. Ingen `*`, `..`, `<>` m.m.
+- MANKO-linjer gemmes altid med *Accepter aktionsmeddelelse* = Nej og kan ikke sættes til Ja, heller ikke i BC-klienten. *Udfør aktionsmeddelelser* afvises for MANKO, også fra BC-klienten (codeunit 50217).
+- `planningLines` kan ikke PATCHes på MANKO.
+- Standard-BC sletter ved planberegning varens linjer i **alle** kladder. Codeunit 50217 begrænser det: beregning i MANKO rører kun MANKO, og beregning i AI (og andre kladder) lader MANKO's linjer stå. AI's regler er ellers uændrede.
+
+Nye læsefelter på `planningLines`: `inventory` (beholdning på linjens lokation/variant), `safetyStockQuantity` og `reorderPoint` (fra lagerenhed, ellers varekort), `itemCategoryCode`, `purchaserCode` (kreditorens indkøber). `refOrderNo`, `refOrderType` og `originalDueDate` fandtes i forvejen.
+
+Tilladelsessæt `JKF MANKO API` (50217): læs på forretningsdata og skriv kun på planlægningstabeller. Ingen ret til at oprette, frigive eller bogføre ordrer.
+
+MCP-konfiguration i DK_Production: `planningLines` kun læs, `planningBatches` læs + bundne handlinger. Opret/Slet slået fra.

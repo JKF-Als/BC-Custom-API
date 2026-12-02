@@ -36,6 +36,7 @@ page 50345 "JKF API Bin Contents"
                 field(itemDescription; ItemDescription) { }
                 field(itemDescription2; ItemDescription2) { }
                 field(vendorName; VendorName) { }
+                field(locationName; LocationName) { } // Tasklet-tilretning: Find vare viser lokationsnavn
             }
         }
     }
@@ -45,12 +46,22 @@ page 50345 "JKF API Bin Contents"
         ItemDescription: Text[100];
         ItemDescription2: Text[50];
         VendorName: Text[100];
+        LocationName: Text[100];
+        CachedLocationCode: Code[10];
 
     trigger OnAfterGetRecord()
     var
         Item: Record Item;
         Vendor: Record Vendor;
+        Location: Record Location;
     begin
+        if Rec."Location Code" <> CachedLocationCode then begin
+            CachedLocationCode := Rec."Location Code";
+            LocationName := Rec."Location Code";
+            if Location.Get(Rec."Location Code") then
+                if Location.Name <> '' then
+                    LocationName := Location.Name;
+        end;
         AvailableQty := Rec.CalcQtyAvailToTakeUOM();
         Clear(ItemDescription);
         Clear(ItemDescription2);

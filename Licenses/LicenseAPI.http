@@ -1,0 +1,20 @@
+@baseUrl = https://api.businesscentral.dynamics.com/v2.0/67c998ad-883d-4441-8709-30a73ec72cb6/DK_Test/api/jkf/licenses/v1.0/companies(45342618-9928-ed11-97e8-000d3a652983)
+@token = REPLACE_WITH_ACCESS_TOKEN
+@vendorNo = 6139
+@fileId = REPLACE_WITH_ID_FROM_incomingDocumentFiles
+
+### All posted purchase invoices from a license vendor, with lines and PDF metadata.
+GET {{baseUrl}}/licenseInvoices?$filter=buyFromVendorNumber%20eq%20%27{{vendorNo}}%27&$expand=licenseInvoiceLines,incomingDocumentFiles,attachments
+Authorization: Bearer {{token}}
+
+### Several vendors, newest first.
+GET {{baseUrl}}/licenseInvoices?$filter=buyFromVendorNumber%20in%20(%276139%27,%271234%27)&$orderby=postingDate%20desc
+Authorization: Bearer {{token}}
+
+### Lines posted to a specific G/L account (e.g. the software/license account).
+GET {{baseUrl}}/licenseInvoiceLines?$filter=number%20eq%20%27REPLACE_GL_ACCOUNT%27
+Authorization: Bearer {{token}}
+
+### Download the PDF (binary) from "Indgående bilagsfiler".
+GET {{baseUrl}}/incomingDocumentFiles({{fileId}})/fileContent
+Authorization: Bearer {{token}}

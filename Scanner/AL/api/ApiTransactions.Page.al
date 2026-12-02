@@ -1,8 +1,13 @@
 /// <summary>
 /// Skrive-API: appen POST'er hertil. Posten indsættes og behandles i samme kald.
 ///   UnplannedMove: itemNumber, locationCode, binCode, newLocationCode, newBinCode, quantity
+///                  (+ serialNumbers "SN1|SN2" for serienummervarer, lotNumber for lotvarer)
+///   UnplannedCount: itemNumber, locationCode, binCode, unitOfMeasureCode, quantity (optalt antal)
+///                  -> resultText (difference er bogført via lageropgørelseskladde)
 ///   PickLine:      activityNumber, activityLineNumber, quantity  (gemmes som "Afventer")
 ///   PickRegister:  activityNumber  (registrerer pluk med de afventende linjer)
+///   PickRefreshBins: activityNumber, skipLineNumbers  (tag-linjer hvis placering ikke længere
+///                  har nok, får ny placering; quantity = antal ændrede linjer, resultText = besked)
 /// </summary>
 page 50347 "JKF API Transactions"
 {
@@ -40,10 +45,15 @@ page 50347 "JKF API Transactions"
                 field(newBinCode; Rec."New Bin Code") { }
                 field(activityNumber; Rec."Activity No.") { }
                 field(activityLineNumber; Rec."Activity Line No.") { }
+                field(packageNumber; Rec."Package No.") { }
+                field(serialNumbers; Rec."Serial Nos.") { }
+                field(lotNumber; Rec."Lot No.") { }
                 field(documentNumber; Rec."Document No.") { Editable = false; }
                 field(userId; Rec."User ID") { Editable = false; }
                 field(deviceId; Rec."Device Id") { }
                 field(processedAt; Rec."Processed At") { Editable = false; }
+                field(skipLineNumbers; Rec."Skip Line Nos.") { }
+                field(resultText; Rec."Result Text") { Editable = false; }
             }
         }
     }
