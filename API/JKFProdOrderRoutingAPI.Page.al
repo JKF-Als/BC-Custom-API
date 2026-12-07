@@ -56,9 +56,12 @@ page 50274 "JKF Prod Order Routing API"
     trigger OnModifyRecord(): Boolean
     var
         RoutingLine: Record "Prod. Order Routing Line";
+        KeepDueDate: Codeunit "JKF Keep Due Date";
         StartValue: DateTime;
         EndValue: DateTime;
     begin
+        // Rescheduling must not move the Due Date (unbound when KeepDueDate goes out of scope).
+        BindSubscription(KeepDueDate);
         // Defer validation until all PATCH properties have been read.
         StartValue := RequestedStart;
         EndValue := RequestedEnd;

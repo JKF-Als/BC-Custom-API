@@ -21,9 +21,12 @@ codeunit 50275 "JKF Release And Schedule"
         ReleasedOrder: Record "Production Order";
         RoutingLine: Record "Prod. Order Routing Line";
         StatusManagement: Codeunit "Prod. Order Status Management";
+        KeepDueDate: Codeunit "JKF Keep Due Date";
         LocalStartDate: Date;
         LocalStartTime: Time;
     begin
+        // Rescheduling must not move the Due Date (unbound when KeepDueDate goes out of scope).
+        BindSubscription(KeepDueDate);
         if number = '' then
             Error('number is required.');
         if operationNo = '' then

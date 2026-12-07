@@ -11,6 +11,7 @@ permissionset 50273 "JKF PRODUCTION API"
         page "JKF Prod Order Routing API" = X,
         page "JKF Prod Schedule API" = X,
         codeunit "Prod. Order Status Management" = X,
-        codeunit "JKF Release And Schedule" = X;
+        codeunit "JKF Release And Schedule" = X,
+        codeunit "JKF Keep Due Date" = X;
 }
 
