@@ -1,0 +1,6 @@
+# Build output and downloaded symbols
+*.app
+.alpackages/
+
+# Local notes that may contain secrets
+Licenses/AI-OVERDRAGELSE.md
