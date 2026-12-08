@@ -55,6 +55,18 @@ table 50219 "Buhler Create Packing Note Buf"
         {
             Caption = 'Packages Json';
         }
+
+        // Packages Json holds only ~18 colli, so the client sends batches.
+        // These keep colli numbering and the total count across batches.
+        field(11; "First Colli No."; Integer)
+        {
+            Caption = 'First Colli No.';
+        }
+
+        field(12; "Total Package Count"; Integer)
+        {
+            Caption = 'Total Package Count';
+        }
     }
 
     keys
@@ -117,6 +129,16 @@ page 50209 "Buhler Create Packing Note"
                 field(packagesJson; Rec."Packages Json")
                 {
                     Caption = 'Packages Json';
+                }
+
+                field(firstColliNo; Rec."First Colli No.")
+                {
+                    Caption = 'First Colli No.';
+                }
+
+                field(totalPackageCount; Rec."Total Package Count")
+                {
+                    Caption = 'Total Package Count';
                 }
 
                 field(packageCount; Rec."Package Count")
@@ -184,6 +206,7 @@ page 50209 "Buhler Create Packing Note"
 
         PackageNo: Integer;
         PackageCount: Integer;
+        TotalPackageCount: Integer;
 
         NetWeight: Decimal;
         GrossWeight: Decimal;
@@ -263,7 +286,14 @@ page 50209 "Buhler Create Packing Note"
         // kommer derfor fra DET ENKELTE kolli.
         // -----------------------------------------------------
 
+        // Empty fields (0) keep the single-call behaviour: colli 1..n of n.
         PackageNo := 0;
+        if Rec."First Colli No." > 1 then
+            PackageNo := Rec."First Colli No." - 1;
+
+        TotalPackageCount := PackageCount;
+        if Rec."Total Package Count" > 0 then
+            TotalPackageCount := Rec."Total Package Count";
 
         foreach PackageToken in Packages do begin
             PackageNo += 1;
@@ -363,7 +393,7 @@ page 50209 "Buhler Create Packing Note"
                     LengthValue,
                     WidthValue,
                     HeightValue,
-                    PackageCount,
+                    TotalPackageCount,
                     Volume,
                     HUType
                 );
