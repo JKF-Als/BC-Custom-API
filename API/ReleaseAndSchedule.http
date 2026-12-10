@@ -29,6 +29,8 @@ Content-Type: application/json
 # calculates the ending instead of keeping a fixed one (which would fail with
 # "Starting time must be before ending time" when the start moves past it).
 # The Due Date of the order and its lines is kept unchanged.
+# Reservations against sales order lines do not block the reschedule: the date
+# conflict check is skipped and BC moves the reservation to the line's date.
 # Standard BC validation can affect related operations/capacity/component dates.
 # Explicit COMMIT calls are ignored. Verify rollback with installed subscribers.
 # Before production, test release, already Released, missing/ambiguous operations,
