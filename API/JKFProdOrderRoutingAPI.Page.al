@@ -57,6 +57,7 @@ page 50274 "JKF Prod Order Routing API"
     var
         RoutingLine: Record "Prod. Order Routing Line";
         KeepDueDate: Codeunit "JKF Keep Due Date";
+        Scheduling: Codeunit "JKF Release And Schedule";
         StartValue: DateTime;
         EndValue: DateTime;
     begin
@@ -79,6 +80,8 @@ page 50274 "JKF Prod Order Routing API"
         RoutingLine.TestField(Status, RoutingLine.Status::Released);
         if RoutingLine."Routing Status" = RoutingLine."Routing Status"::Finished then
             Error('A finished routing operation cannot be rescheduled.');
+        Scheduling.ClearScheduleManually(RoutingLine);
+        RoutingLine.GetBySystemId(Rec.SystemId);
         RoutingLine.SetHideValidationDialog(true);
 
         if StartSpecified then

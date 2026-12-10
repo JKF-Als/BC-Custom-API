@@ -59,6 +59,8 @@ codeunit 50275 "JKF Release And Schedule"
 
         // Standard release can change both the order number and SystemId.
         FindOperation(ReleasedOrder, operationNo, RoutingLine);
+        ClearScheduleManually(RoutingLine);
+        RoutingLine.GetBySystemId(RoutingLine.SystemId);
         RoutingLine.SetHideValidationDialog(true);
         // CreateDateTime uses the session time zone, so BC splits it back into
         // exactly the local date/time requested.
@@ -83,6 +85,24 @@ codeunit 50275 "JKF Release And Schedule"
         RoutingLine.FindFirst();
         if RoutingLine."Routing Status" = RoutingLine."Routing Status"::Finished then
             Error('A finished routing operation cannot be rescheduled.');
+    end;
+
+    // ROB-EX is the scheduler, so BC must calculate the ending date-time.
+    // With Schedule Manually, BC keeps the old fixed ending (Calculate Routing
+    // Line -> CalculateRoutingLineFixed) and rejects a start after it with
+    // "Starting time must be before ending time". Moving one operation also
+    // shifts the following ones, so clear it on all open operations of the routing.
+    procedure ClearScheduleManually(RoutingLine: Record "Prod. Order Routing Line")
+    var
+        OpenRoutingLine: Record "Prod. Order Routing Line";
+    begin
+        OpenRoutingLine.SetRange(Status, RoutingLine.Status);
+        OpenRoutingLine.SetRange("Prod. Order No.", RoutingLine."Prod. Order No.");
+        OpenRoutingLine.SetRange("Routing Reference No.", RoutingLine."Routing Reference No.");
+        OpenRoutingLine.SetRange("Routing No.", RoutingLine."Routing No.");
+        OpenRoutingLine.SetFilter("Routing Status", '<>%1', OpenRoutingLine."Routing Status"::Finished);
+        OpenRoutingLine.SetRange("Schedule Manually", true);
+        OpenRoutingLine.ModifyAll("Schedule Manually", false, false);
     end;
 
     local procedure SetPlanningFlexibilityNone(ProductionOrder: Record "Production Order")

@@ -25,6 +25,10 @@ Content-Type: application/json
 # Times are converted to Danish time (Romance Standard Time) in code, so the
 # Entra app's UTC session does not shift the plan. Send an explicit offset or Z.
 # All prod. order lines get Planning Flexibility = None.
+# Schedule Manually is cleared on all open operations of the routing, so BC
+# calculates the ending instead of keeping a fixed one (which would fail with
+# "Starting time must be before ending time" when the start moves past it).
+# The Due Date of the order and its lines is kept unchanged.
 # Standard BC validation can affect related operations/capacity/component dates.
 # Explicit COMMIT calls are ignored. Verify rollback with installed subscribers.
 # Before production, test release, already Released, missing/ambiguous operations,
