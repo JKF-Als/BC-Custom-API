@@ -58,15 +58,23 @@ codeunit 50284 "JKF Indkob Availability Mgt."
     // Hurtigt fravalg (kun onlyShortage): en vare uden åbent behov og uden negativt lager kan aldrig
     // få en negativ saldo, så de 8 periodeberegninger springes over. Behovet findes med én gennemgang
     // af de åbne behovslinjer i stedet for FlowField-beregninger pr. vare.
+    // Har varen behov, men dækker lageret allerede hele behovet (alle datoer), kan saldoen heller ikke
+    // gå under 0 – tilgange kan kun løfte den. Det koster én beregning i stedet for otte.
     local procedure NeedsCalculation(var Item: Record Item; TempParams: Record "JKF Indkob Avail. Buffer" temporary): Boolean
+    var
+        AvailToPromise: Codeunit "Available to Promise";
     begin
         if not TempParams."Only Shortage" then
             exit(true);
-        if HasDemand.ContainsKey(Item."No.") then
-            exit(true);
         Item.SetFilter("Location Filter", TempParams."Location Filter");
+        Item.SetRange("Variant Filter");
+        Item.SetRange("Date Filter");
         Item.CalcFields(Inventory);
-        exit(Item.Inventory < 0);
+        if Item.Inventory < 0 then
+            exit(true);
+        if not HasDemand.ContainsKey(Item."No.") then
+            exit(false);
+        exit(AvailToPromise.CalcGrossRequirement(Item) > Item.Inventory);
     end;
 
     // Varer med åbent behov – samme kilder som bruttobehovet i "Available to Promise".
