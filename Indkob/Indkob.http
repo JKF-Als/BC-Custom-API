@@ -1,0 +1,50 @@
+### NEU-JKF Indkøb API – afprøvning i Robex_test (REST Client i VS Code)
+# Token: client credentials med scope https://api.businesscentral.dynamics.com/.default
+@tenant = 67c998ad-883d-4441-8709-30a73ec72cb6
+@env = Robex_test
+@company = {{companyId}}
+@base = https://api.businesscentral.dynamics.com/v2.0/{{tenant}}/{{env}}/api/jkf/indkob/v1.0/companies({{company}})
+
+### Mankoliste for to kreditorer fra i dag (kun varer i minus)
+GET {{base}}/availability?$filter=vendorFilter eq '5083|5201'
+Authorization: Bearer {{token}}
+
+### Samme, fast startdato og alle varer med bevægelser
+GET {{base}}/availability?$filter=vendorFilter eq '5322' and startDate eq 2026-12-09 and onlyShortage eq false
+Authorization: Bearer {{token}}
+
+### Skal fejle: intet kreditor- eller varefilter
+GET {{base}}/availability
+Authorization: Bearer {{token}}
+
+### Skal fejle: jokertegn i kreditorfilter
+GET {{base}}/availability?$filter=vendorFilter eq '5*'
+Authorization: Bearer {{token}}
+
+### Varer med disponent
+GET {{base}}/items?$filter=vendorNo eq '5083'&$select=number,description,planner,leadTimeCalculation,reorderPoint
+Authorization: Bearer {{token}}
+
+### Kreditor: mail, sprog og land
+GET {{base}}/vendors?$filter=number eq '5083'
+Authorization: Bearer {{token}}
+
+### Åbne købsordrelinjer for en vare
+GET {{base}}/purchaseLines?$filter=documentType eq 'Order' and no eq '63223007' and outstandingQuantity gt 0
+Authorization: Bearer {{token}}
+
+### Komponentbehov for en vare (fastlagt + frigivet)
+GET {{base}}/prodOrderComponents?$filter=itemNo eq '63223007' and remainingQuantity gt 0
+Authorization: Bearer {{token}}
+
+### Salgslinjer for en vare med "Oprettet af"
+GET {{base}}/salesLines?$filter=type eq 'Item' and no eq '63223007' and outstandingQuantity gt 0
+Authorization: Bearer {{token}}
+
+### Købsfakturalinjer det seneste år
+GET {{base}}/postedPurchaseInvoiceLines?$filter=postingDate ge 2025-12-15 and no eq '63223007'
+Authorization: Bearer {{token}}
+
+### Forbrug (vareposter) det seneste år
+GET {{base}}/itemLedgerEntries?$filter=postingDate ge 2025-12-15 and itemNo eq '63223007' and entryType eq 'Consumption'
+Authorization: Bearer {{token}}

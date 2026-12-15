@@ -1,0 +1,223 @@
+// Beregning til mankoliste-API'en (side 50295).
+// Svarer til rapport 707 "Inventory - Availability Plan" (CalcNeed, uden lagerenheder):
+//   periode 1 = alt før startdatoen, periode 2–7 = startdato + n × periodelængde, periode 8 = resten.
+//   Bruttobehov og fastlagt tilgang fra codeunit "Available to Promise", planlagt tilgang fra
+//   "Planning Receipt (Qty.)" + planlagte produktionsordrer – præcis som rapporten.
+// Læser kun. Ændrer intet i BC.
+codeunit 50284 "JKF Indkob Availability Mgt."
+{
+    Access = Internal;
+
+    var
+        PeriodStart: array[9] of Date;
+        MissingFilterErr: Label 'Angiv vendorFilter eller itemFilter, fx $filter=vendorFilter eq ''5083|5201''.';
+        BadListErr: Label '%1 må kun indeholde numre adskilt af |. Fik: %2', Comment = '%1 = parameter, %2 = værdi';
+        TooManyErr: Label '%1 indeholder %2 numre. Højst %3 pr. kald – del listen op.', Comment = '%1 = parameter, %2 = antal, %3 = maks.';
+        TooManyItemsErr: Label 'Filtret giver %1 varer. Højst %2 pr. kald – brug færre kreditorer.', Comment = '%1 = antal, %2 = maks.';
+        BadPeriodErr: Label 'periodLength skal være en datoformel som 1W, 2W, 1M eller 5D. Fik: %1', Comment = '%1 = værdi';
+
+    procedure Fill(var Buffer: Record "JKF Indkob Avail. Buffer")
+    var
+        Item: Record Item;
+        Params: Record "JKF Indkob Avail. Buffer" temporary;
+        PeriodFormula: DateFormula;
+        i: Integer;
+    begin
+        ReadParameters(Buffer, Params);
+        if not Evaluate(PeriodFormula, '<' + Params."Period Length" + '>') then
+            Error(BadPeriodErr, Params."Period Length");
+
+        PeriodStart[1] := 0D;
+        PeriodStart[2] := Params."Start Date";
+        for i := 2 to 7 do
+            PeriodStart[i + 1] := CalcDate(PeriodFormula, PeriodStart[i]);
+        PeriodStart[9] := DMY2Date(31, 12, 9999);
+
+        if Params."Vendor Filter" <> '' then
+            Item.SetFilter("Vendor No.", Params."Vendor Filter");
+        if Params."Item Filter" <> '' then
+            Item.SetFilter("No.", Params."Item Filter");
+        Item.SetRange(Blocked, false);
+        Item.SetRange(Type, Item.Type::Inventory);
+        if Item.Count() > MaxItems() then
+            Error(TooManyItemsErr, Item.Count(), MaxItems());
+
+        if Item.FindSet() then
+            repeat
+                CalcItem(Item, Params, Buffer);
+            until Item.Next() = 0;
+    end;
+
+    local procedure CalcItem(Item: Record Item; Params: Record "JKF Indkob Avail. Buffer" temporary; var Buffer: Record "JKF Indkob Avail. Buffer")
+    var
+        AvailToPromise: Codeunit "Available to Promise";
+        GrossReq: array[8] of Decimal;
+        SchedReceipt: array[8] of Decimal;
+        PlanReceipt: array[8] of Decimal;
+        PlanRelease: array[8] of Decimal;
+        Balance: array[8] of Decimal;
+        PlannedOrderReleaseQty: Decimal;
+        HasMovement: Boolean;
+        FirstShortage: Integer;
+        Lowest: Decimal;
+        i: Integer;
+    begin
+        Item.SetFilter("Location Filter", Params."Location Filter");
+        Item.SetRange("Variant Filter");
+        Item.SetRange("Date Filter");
+        Item.CalcFields(Inventory);
+        HasMovement := Item.Inventory <> 0;
+
+        for i := 1 to 8 do begin
+            Item.SetRange("Date Filter", PeriodStart[i], PeriodStart[i + 1] - 1);
+            GrossReq[i] := AvailToPromise.CalcGrossRequirement(Item);
+            SchedReceipt[i] := AvailToPromise.CalcScheduledReceipt(Item);
+            Item.CalcFields("Planning Receipt (Qty.)", "Planning Release (Qty.)");
+            PlannedOrderReleaseQty := Item.CalcPlannedOrderReceiptQty();
+            SchedReceipt[i] := SchedReceipt[i] - PlannedOrderReleaseQty;
+            PlanReceipt[i] := Item."Planning Receipt (Qty.)" + PlannedOrderReleaseQty;
+            PlanRelease[i] := Item."Planning Release (Qty.)" + PlannedOrderReleaseQty;
+
+            if i = 1 then
+                Balance[1] := Item.Inventory - GrossReq[1] + SchedReceipt[1] + PlanReceipt[1]
+            else
+                Balance[i] := Balance[i - 1] - GrossReq[i] + SchedReceipt[i] + PlanReceipt[i];
+
+            if (GrossReq[i] <> 0) or (SchedReceipt[i] <> 0) or (PlanReceipt[i] <> 0) or (PlanRelease[i] <> 0) then
+                HasMovement := true;
+            if (Balance[i] < 0) and (FirstShortage = 0) then
+                FirstShortage := i;
+            if (i = 1) or (Balance[i] < Lowest) then
+                Lowest := Balance[i];
+        end;
+
+        // Samme udvalg som rapporten (vis kun varer med lager eller bevægelser) – og evt. kun manko.
+        if not HasMovement then
+            exit;
+        if Params."Only Shortage" and (FirstShortage = 0) then
+            exit;
+
+        for i := 1 to 8 do begin
+            Buffer.Init();
+            CopyItemFields(Item, Params, Buffer);
+            Buffer."Period No." := i;
+            Buffer."Period Start" := PeriodStart[i];
+            if i < 8 then
+                Buffer."Period End" := PeriodStart[i + 1] - 1;
+            Buffer."Gross Requirement" := GrossReq[i];
+            Buffer."Scheduled Receipt" := SchedReceipt[i];
+            Buffer."Planned Receipt" := PlanReceipt[i];
+            Buffer."Projected Balance" := Balance[i];
+            Buffer."Lowest Balance" := Lowest;
+            Buffer."First Shortage Period" := FirstShortage;
+            Buffer.Insert();
+        end;
+    end;
+
+    local procedure CopyItemFields(Item: Record Item; Params: Record "JKF Indkob Avail. Buffer" temporary; var Buffer: Record "JKF Indkob Avail. Buffer")
+    var
+        Vendor: Record Vendor;
+        PurchLine: Record "Purchase Line";
+        PurchHeader: Record "Purchase Header";
+    begin
+        Buffer."Item No." := Item."No.";
+        Buffer.Description := Item.Description;
+        Buffer."Vendor No." := Item."Vendor No.";
+        if Vendor.Get(Item."Vendor No.") then
+            Buffer."Vendor Name" := Vendor.Name;
+        Buffer."Lead Time Calculation" := CopyStr(Format(Item."Lead Time Calculation", 0, 9), 1, MaxStrLen(Buffer."Lead Time Calculation"));
+        Buffer.Planner := Item.Planner_EVM;
+        Buffer."Item Category Code" := Item."Item Category Code";
+        Buffer."Base Unit of Measure" := Item."Base Unit of Measure";
+        Buffer.Inventory := Item.Inventory;
+        Buffer."Reorder Point" := Item."Reorder Point";
+        Buffer."Safety Stock Quantity" := Item."Safety Stock Quantity";
+
+        // Næste åbne købsordrelinje = tidligste forventede modtagelse
+        PurchLine.SetRange("Document Type", PurchLine."Document Type"::Order);
+        PurchLine.SetRange(Type, PurchLine.Type::Item);
+        PurchLine.SetRange("No.", Item."No.");
+        PurchLine.SetFilter("Outstanding Quantity", '>0');
+        if Params."Location Filter" <> '' then
+            PurchLine.SetFilter("Location Code", Params."Location Filter");
+        PurchLine.SetLoadFields("Document No.", "Line No.", "Expected Receipt Date", "Promised Receipt Date", "Outstanding Quantity");
+        if PurchLine.FindSet() then
+            repeat
+                Buffer."Open Purch. Lines" += 1;
+                if (Buffer."Next Purch. Order No." = '') or (PurchLine."Expected Receipt Date" < Buffer."Next Purch. Expected Date") then begin
+                    Buffer."Next Purch. Order No." := PurchLine."Document No.";
+                    Buffer."Next Purch. Line No." := PurchLine."Line No.";
+                    Buffer."Next Purch. Expected Date" := PurchLine."Expected Receipt Date";
+                    Buffer."Next Purch. Confirmed Date" := PurchLine."Promised Receipt Date";
+                    Buffer."Next Purch. Outstanding Qty." := PurchLine."Outstanding Quantity";
+                end;
+            until PurchLine.Next() = 0;
+        if (Buffer."Next Purch. Confirmed Date" = 0D) and (Buffer."Next Purch. Order No." <> '') then
+            if PurchHeader.Get(PurchHeader."Document Type"::Order, Buffer."Next Purch. Order No.") then
+                Buffer."Next Purch. Confirmed Date" := PurchHeader."Promised Receipt Date";
+
+        Buffer."Vendor Filter" := Params."Vendor Filter";
+        Buffer."Item Filter" := Params."Item Filter";
+        Buffer."Start Date" := Params."Start Date";
+        Buffer."Period Length" := Params."Period Length";
+        Buffer."Location Filter" := Params."Location Filter";
+        Buffer."Only Shortage" := Params."Only Shortage";
+    end;
+
+    // Læser parametrene fra API-kaldets $filter (eq). Værdierne skrives tilbage på hver række,
+    // så rækkerne passer til de filtre, OData har sat.
+    local procedure ReadParameters(var Buffer: Record "JKF Indkob Avail. Buffer"; var Params: Record "JKF Indkob Avail. Buffer" temporary)
+    begin
+        if Buffer.GetFilter("Vendor Filter") <> '' then
+            Params."Vendor Filter" := Buffer.GetRangeMin("Vendor Filter");
+        if Buffer.GetFilter("Item Filter") <> '' then
+            Params."Item Filter" := Buffer.GetRangeMin("Item Filter");
+        if (Params."Vendor Filter" = '') and (Params."Item Filter" = '') then
+            Error(MissingFilterErr);
+        CheckList('vendorFilter', Params."Vendor Filter", 80);
+        CheckList('itemFilter', Params."Item Filter", 200);
+
+        Params."Start Date" := Today();
+        if Buffer.GetFilter("Start Date") <> '' then
+            Params."Start Date" := Buffer.GetRangeMin("Start Date");
+
+        Params."Period Length" := '1W';
+        if Buffer.GetFilter("Period Length") <> '' then
+            Params."Period Length" := Buffer.GetRangeMin("Period Length");
+
+        if Buffer.GetFilter("Location Filter") <> '' then
+            Params."Location Filter" := Buffer.GetRangeMin("Location Filter");
+
+        Params."Only Shortage" := true;
+        if Buffer.GetFilter("Only Shortage") <> '' then
+            Params."Only Shortage" := Buffer.GetRangeMin("Only Shortage");
+    end;
+
+    // Kun numre adskilt af | – ingen *, .., <>, & osv., så et filter aldrig rammer alle varer.
+    local procedure CheckList(ParamName: Text; Value: Text; MaxCount: Integer)
+    var
+        Parts: List of [Text];
+        Part: Text;
+        c: Integer;
+    begin
+        if Value = '' then
+            exit;
+        Parts := Value.Split('|');
+        if Parts.Count() > MaxCount then
+            Error(TooManyErr, ParamName, Parts.Count(), MaxCount);
+        foreach Part in Parts do begin
+            if (Part = '') or (StrLen(Part) > 20) then
+                Error(BadListErr, ParamName, Value);
+            for c := 1 to StrLen(Part) do
+                if not (Part[c] in ['0' .. '9', 'A' .. 'Z', 'a' .. 'z', '-', '_', '.', '/']) then
+                    Error(BadListErr, ParamName, Value);
+            if Part.Contains('..') then
+                Error(BadListErr, ParamName, Value);
+        end;
+    end;
+
+    local procedure MaxItems(): Integer
+    begin
+        exit(5000);
+    end;
+}
