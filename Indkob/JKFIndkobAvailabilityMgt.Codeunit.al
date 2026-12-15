@@ -10,6 +10,7 @@ codeunit 50284 "JKF Indkob Availability Mgt."
 
     var
         PeriodStart: array[9] of Date;
+        HasDemand: Dictionary of [Code[20], Boolean];
         MissingFilterErr: Label 'Angiv vendorFilter eller itemFilter, fx $filter=vendorFilter eq ''5083|5201''.';
         BadListErr: Label '%1 må kun indeholde numre adskilt af |. Fik: %2', Comment = '%1 = parameter, %2 = værdi';
         TooManyErr: Label '%1 indeholder %2 numre. Højst %3 pr. kald – del listen op.', Comment = '%1 = parameter, %2 = antal, %3 = maks.';
@@ -42,10 +43,108 @@ codeunit 50284 "JKF Indkob Availability Mgt."
         if Item.Count() > MaxItems() then
             Error(TooManyItemsErr, Item.Count(), MaxItems());
 
+        if TempParams."Only Shortage" then
+            BuildDemandSet();
+
+        Item.SetLoadFields("No.", Description, "Vendor No.", "Lead Time Calculation", Planner_EVM,
+            "Item Category Code", "Base Unit of Measure", "Reorder Point", "Safety Stock Quantity");
         if Item.FindSet() then
             repeat
-                CalcItem(Item, TempParams, Buffer);
+                if NeedsCalculation(Item, TempParams) then
+                    CalcItem(Item, TempParams, Buffer);
             until Item.Next() = 0;
+    end;
+
+    // Hurtigt fravalg (kun onlyShortage): en vare uden åbent behov og uden negativt lager kan aldrig
+    // få en negativ saldo, så de 8 periodeberegninger springes over. Behovet findes med én gennemgang
+    // af de åbne behovslinjer i stedet for FlowField-beregninger pr. vare.
+    local procedure NeedsCalculation(var Item: Record Item; TempParams: Record "JKF Indkob Avail. Buffer" temporary): Boolean
+    begin
+        if not TempParams."Only Shortage" then
+            exit(true);
+        if HasDemand.ContainsKey(Item."No.") then
+            exit(true);
+        Item.SetFilter("Location Filter", TempParams."Location Filter");
+        Item.CalcFields(Inventory);
+        exit(Item.Inventory < 0);
+    end;
+
+    // Varer med åbent behov – samme kilder som bruttobehovet i "Available to Promise".
+    local procedure BuildDemandSet()
+    var
+        ProdOrderComp: Record "Prod. Order Component";
+        SalesLine: Record "Sales Line";
+        PurchLine: Record "Purchase Line";
+        TransferLine: Record "Transfer Line";
+        JobPlanningLine: Record "Job Planning Line";
+        AssemblyLine: Record "Assembly Line";
+        PlanningComp: Record "Planning Component";
+    begin
+        Clear(HasDemand);
+
+        ProdOrderComp.SetFilter(Status, '%1|%2|%3', ProdOrderComp.Status::Planned, ProdOrderComp.Status::"Firm Planned", ProdOrderComp.Status::Released);
+        ProdOrderComp.SetFilter("Remaining Qty. (Base)", '<>0');
+        ProdOrderComp.SetLoadFields("Item No.");
+        if ProdOrderComp.FindSet() then
+            repeat
+                AddDemand(ProdOrderComp."Item No.");
+            until ProdOrderComp.Next() = 0;
+
+        SalesLine.SetRange("Document Type", SalesLine."Document Type"::Order);
+        SalesLine.SetRange(Type, SalesLine.Type::Item);
+        SalesLine.SetFilter("Outstanding Qty. (Base)", '<>0');
+        SalesLine.SetLoadFields("No.");
+        if SalesLine.FindSet() then
+            repeat
+                AddDemand(SalesLine."No.");
+            until SalesLine.Next() = 0;
+
+        PurchLine.SetRange("Document Type", PurchLine."Document Type"::"Return Order");
+        PurchLine.SetRange(Type, PurchLine.Type::Item);
+        PurchLine.SetFilter("Outstanding Qty. (Base)", '<>0');
+        PurchLine.SetLoadFields("No.");
+        if PurchLine.FindSet() then
+            repeat
+                AddDemand(PurchLine."No.");
+            until PurchLine.Next() = 0;
+
+        TransferLine.SetFilter("Outstanding Qty. (Base)", '<>0');
+        TransferLine.SetLoadFields("Item No.");
+        if TransferLine.FindSet() then
+            repeat
+                AddDemand(TransferLine."Item No.");
+            until TransferLine.Next() = 0;
+
+        JobPlanningLine.SetRange(Status, JobPlanningLine.Status::Order);
+        JobPlanningLine.SetRange(Type, JobPlanningLine.Type::Item);
+        JobPlanningLine.SetFilter("Remaining Qty. (Base)", '<>0');
+        JobPlanningLine.SetLoadFields("No.");
+        if JobPlanningLine.FindSet() then
+            repeat
+                AddDemand(JobPlanningLine."No.");
+            until JobPlanningLine.Next() = 0;
+
+        AssemblyLine.SetRange("Document Type", AssemblyLine."Document Type"::Order);
+        AssemblyLine.SetRange(Type, AssemblyLine.Type::Item);
+        AssemblyLine.SetFilter("Remaining Quantity (Base)", '<>0');
+        AssemblyLine.SetLoadFields("No.");
+        if AssemblyLine.FindSet() then
+            repeat
+                AddDemand(AssemblyLine."No.");
+            until AssemblyLine.Next() = 0;
+
+        PlanningComp.SetFilter("Expected Quantity (Base)", '<>0');
+        PlanningComp.SetLoadFields("Item No.");
+        if PlanningComp.FindSet() then
+            repeat
+                AddDemand(PlanningComp."Item No.");
+            until PlanningComp.Next() = 0;
+    end;
+
+    local procedure AddDemand(ItemNo: Code[20])
+    begin
+        if (ItemNo <> '') and not HasDemand.ContainsKey(ItemNo) then
+            HasDemand.Add(ItemNo, true);
     end;
 
     local procedure CalcItem(Item: Record Item; TempParams: Record "JKF Indkob Avail. Buffer" temporary; var Buffer: Record "JKF Indkob Avail. Buffer")
@@ -69,12 +168,6 @@ codeunit 50284 "JKF Indkob Availability Mgt."
         Item.SetRange("Date Filter");
         Item.CalcFields(Inventory);
         HasMovement := Item.Inventory <> 0;
-
-        // Hurtigt fravalg: uden behov i hele perioden og uden negativt lager kan saldoen aldrig
-        // gå under 0, så de 8 periodeberegninger kan springes over (de fleste varer hos store kreditorer).
-        if TempParams."Only Shortage" and (Item.Inventory >= 0) then
-            if AvailToPromise.CalcGrossRequirement(Item) = 0 then
-                exit;
 
         for i := 1 to 8 do begin
             Item.SetRange("Date Filter", PeriodStart[i], PeriodStart[i + 1] - 1);
