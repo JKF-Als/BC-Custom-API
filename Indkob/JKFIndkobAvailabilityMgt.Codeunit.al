@@ -70,6 +70,12 @@ codeunit 50284 "JKF Indkob Availability Mgt."
         Item.CalcFields(Inventory);
         HasMovement := Item.Inventory <> 0;
 
+        // Hurtigt fravalg: uden behov i hele perioden og uden negativt lager kan saldoen aldrig
+        // gå under 0, så de 8 periodeberegninger kan springes over (de fleste varer hos store kreditorer).
+        if TempParams."Only Shortage" and (Item.Inventory >= 0) then
+            if AvailToPromise.CalcGrossRequirement(Item) = 0 then
+                exit;
+
         for i := 1 to 8 do begin
             Item.SetRange("Date Filter", PeriodStart[i], PeriodStart[i + 1] - 1);
             GrossReq[i] := AvailToPromise.CalcGrossRequirement(Item);
