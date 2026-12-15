@@ -19,24 +19,24 @@ codeunit 50284 "JKF Indkob Availability Mgt."
     procedure Fill(var Buffer: Record "JKF Indkob Avail. Buffer")
     var
         Item: Record Item;
-        Params: Record "JKF Indkob Avail. Buffer" temporary;
+        TempParams: Record "JKF Indkob Avail. Buffer" temporary;
         PeriodFormula: DateFormula;
         i: Integer;
     begin
-        ReadParameters(Buffer, Params);
-        if not Evaluate(PeriodFormula, '<' + Params."Period Length" + '>') then
-            Error(BadPeriodErr, Params."Period Length");
+        ReadParameters(Buffer, TempParams);
+        if not Evaluate(PeriodFormula, '<' + TempParams."Period Length" + '>') then
+            Error(BadPeriodErr, TempParams."Period Length");
 
         PeriodStart[1] := 0D;
-        PeriodStart[2] := Params."Start Date";
+        PeriodStart[2] := TempParams."Start Date";
         for i := 2 to 7 do
             PeriodStart[i + 1] := CalcDate(PeriodFormula, PeriodStart[i]);
         PeriodStart[9] := DMY2Date(31, 12, 9999);
 
-        if Params."Vendor Filter" <> '' then
-            Item.SetFilter("Vendor No.", Params."Vendor Filter");
-        if Params."Item Filter" <> '' then
-            Item.SetFilter("No.", Params."Item Filter");
+        if TempParams."Vendor Filter" <> '' then
+            Item.SetFilter("Vendor No.", TempParams."Vendor Filter");
+        if TempParams."Item Filter" <> '' then
+            Item.SetFilter("No.", TempParams."Item Filter");
         Item.SetRange(Blocked, false);
         Item.SetRange(Type, Item.Type::Inventory);
         if Item.Count() > MaxItems() then
@@ -44,11 +44,11 @@ codeunit 50284 "JKF Indkob Availability Mgt."
 
         if Item.FindSet() then
             repeat
-                CalcItem(Item, Params, Buffer);
+                CalcItem(Item, TempParams, Buffer);
             until Item.Next() = 0;
     end;
 
-    local procedure CalcItem(Item: Record Item; Params: Record "JKF Indkob Avail. Buffer" temporary; var Buffer: Record "JKF Indkob Avail. Buffer")
+    local procedure CalcItem(Item: Record Item; TempParams: Record "JKF Indkob Avail. Buffer" temporary; var Buffer: Record "JKF Indkob Avail. Buffer")
     var
         AvailToPromise: Codeunit "Available to Promise";
         GrossReq: array[8] of Decimal;
@@ -62,7 +62,9 @@ codeunit 50284 "JKF Indkob Availability Mgt."
         Lowest: Decimal;
         i: Integer;
     begin
-        Item.SetFilter("Location Filter", Params."Location Filter");
+        FirstShortage := 0;
+        Lowest := 0;
+        Item.SetFilter("Location Filter", TempParams."Location Filter");
         Item.SetRange("Variant Filter");
         Item.SetRange("Date Filter");
         Item.CalcFields(Inventory);
@@ -94,12 +96,12 @@ codeunit 50284 "JKF Indkob Availability Mgt."
         // Samme udvalg som rapporten (vis kun varer med lager eller bevægelser) – og evt. kun manko.
         if not HasMovement then
             exit;
-        if Params."Only Shortage" and (FirstShortage = 0) then
+        if TempParams."Only Shortage" and (FirstShortage = 0) then
             exit;
 
         for i := 1 to 8 do begin
             Buffer.Init();
-            CopyItemFields(Item, Params, Buffer);
+            CopyItemFields(Item, TempParams, Buffer);
             Buffer."Period No." := i;
             Buffer."Period Start" := PeriodStart[i];
             if i < 8 then
@@ -114,7 +116,7 @@ codeunit 50284 "JKF Indkob Availability Mgt."
         end;
     end;
 
-    local procedure CopyItemFields(Item: Record Item; Params: Record "JKF Indkob Avail. Buffer" temporary; var Buffer: Record "JKF Indkob Avail. Buffer")
+    local procedure CopyItemFields(Item: Record Item; TempParams: Record "JKF Indkob Avail. Buffer" temporary; var Buffer: Record "JKF Indkob Avail. Buffer")
     var
         Vendor: Record Vendor;
         PurchLine: Record "Purchase Line";
@@ -138,8 +140,8 @@ codeunit 50284 "JKF Indkob Availability Mgt."
         PurchLine.SetRange(Type, PurchLine.Type::Item);
         PurchLine.SetRange("No.", Item."No.");
         PurchLine.SetFilter("Outstanding Quantity", '>0');
-        if Params."Location Filter" <> '' then
-            PurchLine.SetFilter("Location Code", Params."Location Filter");
+        if TempParams."Location Filter" <> '' then
+            PurchLine.SetFilter("Location Code", TempParams."Location Filter");
         PurchLine.SetLoadFields("Document No.", "Line No.", "Expected Receipt Date", "Promised Receipt Date", "Outstanding Quantity");
         if PurchLine.FindSet() then
             repeat
@@ -156,41 +158,41 @@ codeunit 50284 "JKF Indkob Availability Mgt."
             if PurchHeader.Get(PurchHeader."Document Type"::Order, Buffer."Next Purch. Order No.") then
                 Buffer."Next Purch. Confirmed Date" := PurchHeader."Promised Receipt Date";
 
-        Buffer."Vendor Filter" := Params."Vendor Filter";
-        Buffer."Item Filter" := Params."Item Filter";
-        Buffer."Start Date" := Params."Start Date";
-        Buffer."Period Length" := Params."Period Length";
-        Buffer."Location Filter" := Params."Location Filter";
-        Buffer."Only Shortage" := Params."Only Shortage";
+        Buffer."Vendor Filter" := TempParams."Vendor Filter";
+        Buffer."Item Filter" := TempParams."Item Filter";
+        Buffer."Start Date" := TempParams."Start Date";
+        Buffer."Period Length" := TempParams."Period Length";
+        Buffer."Location Filter" := TempParams."Location Filter";
+        Buffer."Only Shortage" := TempParams."Only Shortage";
     end;
 
     // Læser parametrene fra API-kaldets $filter (eq). Værdierne skrives tilbage på hver række,
     // så rækkerne passer til de filtre, OData har sat.
-    local procedure ReadParameters(var Buffer: Record "JKF Indkob Avail. Buffer"; var Params: Record "JKF Indkob Avail. Buffer" temporary)
+    local procedure ReadParameters(var Buffer: Record "JKF Indkob Avail. Buffer"; var TempParams: Record "JKF Indkob Avail. Buffer" temporary)
     begin
         if Buffer.GetFilter("Vendor Filter") <> '' then
-            Params."Vendor Filter" := Buffer.GetRangeMin("Vendor Filter");
+            TempParams."Vendor Filter" := Buffer.GetRangeMin("Vendor Filter");
         if Buffer.GetFilter("Item Filter") <> '' then
-            Params."Item Filter" := Buffer.GetRangeMin("Item Filter");
-        if (Params."Vendor Filter" = '') and (Params."Item Filter" = '') then
+            TempParams."Item Filter" := Buffer.GetRangeMin("Item Filter");
+        if (TempParams."Vendor Filter" = '') and (TempParams."Item Filter" = '') then
             Error(MissingFilterErr);
-        CheckList('vendorFilter', Params."Vendor Filter", 80);
-        CheckList('itemFilter', Params."Item Filter", 200);
+        CheckList('vendorFilter', TempParams."Vendor Filter", 80);
+        CheckList('itemFilter', TempParams."Item Filter", 200);
 
-        Params."Start Date" := Today();
+        TempParams."Start Date" := Today();
         if Buffer.GetFilter("Start Date") <> '' then
-            Params."Start Date" := Buffer.GetRangeMin("Start Date");
+            TempParams."Start Date" := Buffer.GetRangeMin("Start Date");
 
-        Params."Period Length" := '1W';
+        TempParams."Period Length" := '1W';
         if Buffer.GetFilter("Period Length") <> '' then
-            Params."Period Length" := Buffer.GetRangeMin("Period Length");
+            TempParams."Period Length" := Buffer.GetRangeMin("Period Length");
 
         if Buffer.GetFilter("Location Filter") <> '' then
-            Params."Location Filter" := Buffer.GetRangeMin("Location Filter");
+            TempParams."Location Filter" := Buffer.GetRangeMin("Location Filter");
 
-        Params."Only Shortage" := true;
+        TempParams."Only Shortage" := true;
         if Buffer.GetFilter("Only Shortage") <> '' then
-            Params."Only Shortage" := Buffer.GetRangeMin("Only Shortage");
+            TempParams."Only Shortage" := Buffer.GetRangeMin("Only Shortage");
     end;
 
     // Kun numre adskilt af | – ingen *, .., <>, & osv., så et filter aldrig rammer alle varer.
