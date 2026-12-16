@@ -15,6 +15,8 @@
 ///                  -> "Antal (optalt)" på linjen i lageropgørelseskladden. Kladden bogføres i BC.
 ///   CountAddLine:  journalTemplateName, journalBatchName, itemNumber, variantCode, unitOfMeasureCode,
 ///                  locationCode, binCode, quantity -> ny linje i kladden; journalLineNumber = linjenr.
+///   CountPost:     journalTemplateName, journalBatchName -> bogfører de linjer, der er talt med scanneren
+///                  (resten bliver i kladden). quantity = antal bogførte linjer, resultText = besked.
 /// </summary>
 page 50347 "JKF API Transactions"
 {

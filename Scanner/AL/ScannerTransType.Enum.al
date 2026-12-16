@@ -38,4 +38,8 @@ enum 50340 "JKF Scanner Trans. Type"
     {
         Caption = 'Optælling: tilføjet linje';
     }
+    value(9; CountPost)
+    {
+        Caption = 'Optælling: bogført';
+    }
 }

@@ -44,6 +44,10 @@ codeunit 50340 "JKF Scanner Mgt."
         CountNoLocationErr: Label 'Angiv en lokation til den nye linje.';
         CountSavedTxt: Label 'Optalt %1 %2 af vare %3 på %4.', Comment = '%1 = Antal, %2 = Enhed, %3 = Varenr., %4 = Placering';
         CountLineAddedTxt: Label 'Linje tilføjet: %1 %2 af vare %3 på %4.', Comment = '%1 = Antal, %2 = Enhed, %3 = Varenr., %4 = Placering';
+        CountPostBatchTok: Label 'SCANBOGF', Locked = true;
+        CountPostBatchDescTxt: Label 'Scanner-app (bogføring af optalte linjer)';
+        NothingCountedErr: Label 'Der er ingen optalte linjer at bogføre i %1.', Comment = '%1 = Kladdenavn';
+        CountPostedLinesTxt: Label 'Bogført %1 optalt(e) linje(r) fra %2.', Comment = '%1 = Antal linjer, %2 = Kladdenavn';
 
     /// <summary>Kaldes fra API'et når appen POST'er en transaktion.</summary>
     procedure Process(var ScannerTrans: Record "JKF Scanner Transaction")
@@ -67,6 +71,8 @@ codeunit 50340 "JKF Scanner Mgt."
                 CountLine(ScannerTrans);
             ScannerTrans.Type::CountAddLine:
                 CountAddLine(ScannerTrans);
+            ScannerTrans.Type::CountPost:
+                CountPost(ScannerTrans);
         end;
     end;
 
@@ -258,6 +264,73 @@ codeunit 50340 "JKF Scanner Mgt."
         ScannerTrans.Modify();
     end;
 
+    /// <summary>
+    /// "Bogfør" fra scanneren: de linjer, der er talt med scanneren, flyttes til kladdenavnet
+    /// SCANBOGF i samme kladdetype og bogføres derfra. Linjer der ikke er talt, bliver i kladden,
+    /// så der kan bogføres flere gange undervejs. Fejler bogføringen, rulles alt tilbage.
+    /// </summary>
+    local procedure CountPost(var ScannerTrans: Record "JKF Scanner Transaction")
+    var
+        SrcBatch: Record "Item Journal Batch";
+        ItemJnlLine: Record "Item Journal Line";
+        PostLine: Record "Item Journal Line";
+        LineNos: List of [Integer];
+        LineNo: Integer;
+        NewLineNo: Integer;
+        CountedBy: Code[50];
+        CountedAt: DateTime;
+    begin
+        CheckCountJournal(ScannerTrans);
+        SrcBatch.Get(ScannerTrans."Journal Template Name", ScannerTrans."Journal Batch Name");
+        EnsureCountPostBatch(SrcBatch);
+
+        ItemJnlLine.SetRange("Journal Template Name", SrcBatch."Journal Template Name");
+        ItemJnlLine.SetRange("Journal Batch Name", SrcBatch.Name);
+        if ItemJnlLine.FindSet() then
+            repeat
+                if ItemJnlLine."Phys. Inventory" and IsCountedByScanner(ItemJnlLine, CountedBy, CountedAt) then
+                    LineNos.Add(ItemJnlLine."Line No.");
+            until ItemJnlLine.Next() = 0;
+        if LineNos.Count() = 0 then
+            Error(NothingCountedErr, SrcBatch.Name);
+
+        // Rester fra et tidligere afbrudt forsøg bogføres med (de var også talt).
+        PostLine.SetRange("Journal Template Name", SrcBatch."Journal Template Name");
+        PostLine.SetRange("Journal Batch Name", CountPostBatchTok);
+        if PostLine.FindLast() then
+            NewLineNo := PostLine."Line No.";
+        foreach LineNo in LineNos do begin
+            ItemJnlLine.Get(SrcBatch."Journal Template Name", SrcBatch.Name, LineNo);
+            NewLineNo += 10000;
+            ItemJnlLine.Rename(SrcBatch."Journal Template Name", CountPostBatchTok, NewLineNo);
+        end;
+
+        PostLine.FindFirst();
+        Codeunit.Run(Codeunit::"Item Jnl.-Post Batch", PostLine);
+
+        ScannerTrans.Quantity := LineNos.Count();
+        ScannerTrans."Result Text" := CopyStr(StrSubstNo(CountPostedLinesTxt, LineNos.Count(), SrcBatch.Name), 1, MaxStrLen(ScannerTrans."Result Text"));
+        ScannerTrans.Status := ScannerTrans.Status::Processed;
+        ScannerTrans."Processed At" := CurrentDateTime();
+        ScannerTrans.Modify();
+    end;
+
+    local procedure EnsureCountPostBatch(SrcBatch: Record "Item Journal Batch")
+    var
+        PostBatch: Record "Item Journal Batch";
+    begin
+        if PostBatch.Get(SrcBatch."Journal Template Name", CountPostBatchTok) then
+            exit;
+        PostBatch.Init();
+        PostBatch."Journal Template Name" := SrcBatch."Journal Template Name";
+        PostBatch.Name := CountPostBatchTok;
+        PostBatch.Description := CountPostBatchDescTxt;
+        PostBatch."Reason Code" := SrcBatch."Reason Code";
+        PostBatch."No. Series" := '';
+        PostBatch."Posting No. Series" := '';
+        PostBatch.Insert(true);
+    end;
+
     local procedure CheckCountJournal(ScannerTrans: Record "JKF Scanner Transaction")
     var
         ItemJnlTemplate: Record "Item Journal Template";
@@ -265,7 +338,9 @@ codeunit 50340 "JKF Scanner Mgt."
         ScannerTrans.TestField("Journal Template Name");
         ScannerTrans.TestField("Journal Batch Name");
         ItemJnlTemplate.Get(ScannerTrans."Journal Template Name");
-        if (ItemJnlTemplate.Type <> ItemJnlTemplate.Type::"Phys. Inventory") or (ItemJnlTemplate.Name = CountTemplateTok) then
+        if (ItemJnlTemplate.Type <> ItemJnlTemplate.Type::"Phys. Inventory") or (ItemJnlTemplate.Name = CountTemplateTok) or
+           (ScannerTrans."Journal Batch Name" = CountPostBatchTok)
+        then
             Error(NotCountJournalErr, ScannerTrans."Journal Template Name", ScannerTrans."Journal Batch Name");
     end;
 

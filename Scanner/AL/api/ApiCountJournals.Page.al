@@ -43,6 +43,7 @@ page 50348 "JKF API Count Journals"
         NoOfLines: Integer;
         LocationCode: Code[10];
         ScannerCountTemplateTok: Label 'JKFSCANCNT', Locked = true;
+        ScannerPostBatchTok: Label 'SCANBOGF', Locked = true;
         ReleasedToMobile: Boolean;
         MobileFieldNo: Integer;
         MobileFieldName: Text[30];
@@ -51,6 +52,8 @@ page 50348 "JKF API Count Journals"
     begin
         Rec.FilterGroup(2);
         Rec.SetFilter("Journal Template Name", '<>%1', ScannerCountTemplateTok);
+        // Mellemstation når scanneren bogfører optalte linjer
+        Rec.SetFilter(Name, '<>%1', ScannerPostBatchTok);
         Rec.FilterGroup(0);
         FindMobileField();
     end;
