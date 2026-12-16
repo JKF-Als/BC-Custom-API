@@ -25,6 +25,8 @@ page 50340 "JKF Scanner Transactions"
                 field("New Bin Code"; Rec."New Bin Code") { }
                 field("Activity No."; Rec."Activity No.") { }
                 field("Activity Line No."; Rec."Activity Line No.") { }
+                field("Journal Batch Name"; Rec."Journal Batch Name") { }
+                field("Journal Line No."; Rec."Journal Line No.") { }
                 field("Document No."; Rec."Document No.") { }
                 field("User ID"; Rec."User ID") { }
                 field("Device Id"; Rec."Device Id") { }

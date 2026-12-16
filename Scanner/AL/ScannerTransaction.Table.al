@@ -102,6 +102,20 @@ table 50340 "JKF Scanner Transaction"
             Caption = 'Vedhæftet til';
             Editable = false;
         }
+        field(44; "Journal Template Name"; Code[10])
+        {
+            Caption = 'Kladdetype';
+            ToolTip = 'Optælling: lageropgørelseskladdens type.';
+        }
+        field(45; "Journal Batch Name"; Code[10])
+        {
+            Caption = 'Kladdenavn';
+            ToolTip = 'Optælling: lageropgørelseskladdens navn.';
+        }
+        field(46; "Journal Line No."; Integer)
+        {
+            Caption = 'Kladdelinjenr.';
+        }
         field(50; "User ID"; Code[50])
         {
             Caption = 'Bruger-id';
@@ -135,6 +149,9 @@ table 50340 "JKF Scanner Transaction"
             Clustered = true;
         }
         key(Activity; Type, "Activity No.", Status)
+        {
+        }
+        key(JournalLine; "Journal Template Name", "Journal Batch Name", "Journal Line No.")
         {
         }
     }

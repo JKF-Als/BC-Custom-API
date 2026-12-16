@@ -14,5 +14,7 @@ permissionset 50340 "JKF SCANNER"
         page "JKF API Bin Contents" = X,
         page "JKF API Item References" = X,
         page "JKF API Transactions" = X,
+        page "JKF API Count Journals" = X,
+        page "JKF API Count Lines" = X,
         query "JKF API Bin Tracking" = X;
 }

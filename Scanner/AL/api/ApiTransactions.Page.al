@@ -11,6 +11,10 @@
 ///   AttachPhoto:   sourceNumber (salgsordrenr.), fileName, fileContentBase64
 ///                  -> vedhæftes salgsordren, eller den bogførte salgsfaktura hvis ordren er bogført.
 ///                  documentNumber = ordre-/fakturanr., attachedTo = 'Salgsordre' / 'Bogført salgsfaktura'
+///   CountLine:     journalTemplateName, journalBatchName, journalLineNumber, quantity (optalt antal)
+///                  -> "Antal (optalt)" på linjen i lageropgørelseskladden. Kladden bogføres i BC.
+///   CountAddLine:  journalTemplateName, journalBatchName, itemNumber, variantCode, unitOfMeasureCode,
+///                  locationCode, binCode, quantity -> ny linje i kladden; journalLineNumber = linjenr.
 /// </summary>
 page 50347 "JKF API Transactions"
 {
@@ -61,6 +65,9 @@ page 50347 "JKF API Transactions"
                 field(fileName; Rec."File Name") { }
                 field(attachedTo; Rec."Source Table Caption") { Editable = false; }
                 field(fileContentBase64; FileContentBase64) { }
+                field(journalTemplateName; Rec."Journal Template Name") { }
+                field(journalBatchName; Rec."Journal Batch Name") { }
+                field(journalLineNumber; Rec."Journal Line No.") { }
             }
         }
     }

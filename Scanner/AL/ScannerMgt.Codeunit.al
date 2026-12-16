@@ -36,6 +36,14 @@ codeunit 50340 "JKF Scanner Mgt."
         PostedInvoiceTxt: Label 'Bogført salgsfaktura';
         PhotoAttachedTxt: Label 'Billedet er vedhæftet %1 %2.', Comment = '%1 = Salgsordre/Bogført salgsfaktura, %2 = Nr.';
         PhotoFileNameTok: Label 'Foto %1.jpg', Locked = true, Comment = '%1 = Dato og tid';
+        NotCountJournalErr: Label 'Kladden %1 %2 er ikke en lageropgørelseskladde.', Comment = '%1 = Kladdetype, %2 = Kladdenavn';
+        CountLineGoneErr: Label 'Linje %1 findes ikke længere i optællingen %2. Tryk Opdater.', Comment = '%1 = Linjenr., %2 = Kladdenavn';
+        CountLineNotPhysErr: Label 'Linje %1 i optællingen %2 er ikke en optællingslinje (Lageropgørelse er ikke slået til).', Comment = '%1 = Linjenr., %2 = Kladdenavn';
+        CountLineTrackedErr: Label 'Vare %1 har serie-/lotnumre. Den skal tælles i Business Central.', Comment = '%1 = Varenr.';
+        CountLineExistsErr: Label 'Vare %1 på %2 er allerede i optællingen %3 (linje %4). Tæl den linje i stedet.', Comment = '%1 = Varenr., %2 = Placering, %3 = Kladdenavn, %4 = Linjenr.';
+        CountNoLocationErr: Label 'Angiv en lokation til den nye linje.';
+        CountSavedTxt: Label 'Optalt %1 %2 af vare %3 på %4.', Comment = '%1 = Antal, %2 = Enhed, %3 = Varenr., %4 = Placering';
+        CountLineAddedTxt: Label 'Linje tilføjet: %1 %2 af vare %3 på %4.', Comment = '%1 = Antal, %2 = Enhed, %3 = Varenr., %4 = Placering';
 
     /// <summary>Kaldes fra API'et når appen POST'er en transaktion.</summary>
     procedure Process(var ScannerTrans: Record "JKF Scanner Transaction")
@@ -55,6 +63,10 @@ codeunit 50340 "JKF Scanner Mgt."
                 PostUnplannedCount(ScannerTrans);
             ScannerTrans.Type::AttachPhoto:
                 AttachPhoto(ScannerTrans);
+            ScannerTrans.Type::CountLine:
+                CountLine(ScannerTrans);
+            ScannerTrans.Type::CountAddLine:
+                CountAddLine(ScannerTrans);
         end;
     end;
 
@@ -119,6 +131,170 @@ codeunit 50340 "JKF Scanner Mgt."
         ScannerTrans.Status := ScannerTrans.Status::Processed;
         ScannerTrans."Processed At" := CurrentDateTime();
         ScannerTrans.Modify();
+    end;
+    #endregion
+
+    #region Optælling (lageropgørelseskladde)
+    /// <summary>
+    /// Planlagt optælling: det optalte antal skrives i "Antal (optalt)" på linjen i
+    /// lageropgørelseskladden. Kladden bogføres stadig i BC. Transaktionen husker linjen,
+    /// så appen kan vise, hvad der er talt (API'et "countLines").
+    /// </summary>
+    local procedure CountLine(var ScannerTrans: Record "JKF Scanner Transaction")
+    var
+        ItemJnlLine: Record "Item Journal Line";
+        Item: Record Item;
+    begin
+        if ScannerTrans.Quantity < 0 then
+            Error(QtyNegativeErr);
+        CheckCountJournal(ScannerTrans);
+        if not ItemJnlLine.Get(ScannerTrans."Journal Template Name", ScannerTrans."Journal Batch Name", ScannerTrans."Journal Line No.") then
+            Error(CountLineGoneErr, ScannerTrans."Journal Line No.", ScannerTrans."Journal Batch Name");
+        if not ItemJnlLine."Phys. Inventory" then
+            Error(CountLineNotPhysErr, ScannerTrans."Journal Line No.", ScannerTrans."Journal Batch Name");
+        Item.Get(ItemJnlLine."Item No.");
+        if IsItemTracked(Item) then
+            Error(CountLineTrackedErr, Item."No.");
+
+        ItemJnlLine.Validate("Qty. (Phys. Inventory)", ScannerTrans.Quantity);
+        ItemJnlLine.Modify(true);
+
+        ScannerTrans."Item No." := ItemJnlLine."Item No.";
+        ScannerTrans."Variant Code" := ItemJnlLine."Variant Code";
+        ScannerTrans."Unit of Measure Code" := ItemJnlLine."Unit of Measure Code";
+        ScannerTrans."Location Code" := ItemJnlLine."Location Code";
+        ScannerTrans."Bin Code" := ItemJnlLine."Bin Code";
+        ScannerTrans."Document No." := ItemJnlLine."Document No.";
+        ScannerTrans."Result Text" := CopyStr(StrSubstNo(CountSavedTxt, Format(ScannerTrans.Quantity), ItemJnlLine."Unit of Measure Code", ItemJnlLine."Item No.", ItemJnlLine."Bin Code"), 1, MaxStrLen(ScannerTrans."Result Text"));
+        ScannerTrans.Status := ScannerTrans.Status::Processed;
+        ScannerTrans."Processed At" := CurrentDateTime();
+        ScannerTrans.Modify();
+    end;
+
+    /// <summary>
+    /// "Tilføj linie": en vare der ligger på en placering, men ikke er med i optællingen.
+    /// Beregnet antal = beholdningen på placeringen nu; optalt antal = det scannede.
+    /// </summary>
+    local procedure CountAddLine(var ScannerTrans: Record "JKF Scanner Transaction")
+    var
+        ItemJnlTemplate: Record "Item Journal Template";
+        ItemJnlBatch: Record "Item Journal Batch";
+        ItemJnlLine: Record "Item Journal Line";
+        LastLine: Record "Item Journal Line";
+        Item: Record Item;
+        UnitOfMeasureCode: Code[10];
+        CalcQty: Decimal;
+    begin
+        ScannerTrans.TestField("Item No.");
+        if ScannerTrans.Quantity < 0 then
+            Error(QtyNegativeErr);
+        CheckCountJournal(ScannerTrans);
+        ItemJnlTemplate.Get(ScannerTrans."Journal Template Name");
+        ItemJnlBatch.Get(ScannerTrans."Journal Template Name", ScannerTrans."Journal Batch Name");
+        Item.Get(ScannerTrans."Item No.");
+        if IsItemTracked(Item) then
+            Error(CountLineTrackedErr, Item."No.");
+
+        LastLine.SetRange("Journal Template Name", ScannerTrans."Journal Template Name");
+        LastLine.SetRange("Journal Batch Name", ScannerTrans."Journal Batch Name");
+        if not LastLine.FindLast() then
+            Clear(LastLine);
+        if ScannerTrans."Location Code" = '' then
+            ScannerTrans."Location Code" := LastLine."Location Code";
+        if ScannerTrans."Location Code" = '' then
+            Error(CountNoLocationErr);
+        CheckLocation(ScannerTrans."Location Code");
+
+        UnitOfMeasureCode := ScannerTrans."Unit of Measure Code";
+        if UnitOfMeasureCode = '' then
+            UnitOfMeasureCode := Item."Base Unit of Measure";
+        ScannerTrans."Unit of Measure Code" := UnitOfMeasureCode;
+
+        ItemJnlLine.SetRange("Journal Template Name", ScannerTrans."Journal Template Name");
+        ItemJnlLine.SetRange("Journal Batch Name", ScannerTrans."Journal Batch Name");
+        ItemJnlLine.SetRange("Item No.", ScannerTrans."Item No.");
+        ItemJnlLine.SetRange("Variant Code", ScannerTrans."Variant Code");
+        ItemJnlLine.SetRange("Location Code", ScannerTrans."Location Code");
+        ItemJnlLine.SetRange("Bin Code", ScannerTrans."Bin Code");
+        ItemJnlLine.SetRange("Unit of Measure Code", UnitOfMeasureCode);
+        if ItemJnlLine.FindFirst() then
+            Error(CountLineExistsErr, ScannerTrans."Item No.", ScannerTrans."Bin Code", ScannerTrans."Journal Batch Name", ItemJnlLine."Line No.");
+
+        CalcQty := Round(CalcQtyOnBinBase(ScannerTrans, UnitOfMeasureCode) / GetQtyPerUoM(Item, UnitOfMeasureCode), 0.00001);
+
+        ItemJnlLine.Reset();
+        ItemJnlLine.Init();
+        ItemJnlLine."Journal Template Name" := ScannerTrans."Journal Template Name";
+        ItemJnlLine."Journal Batch Name" := ScannerTrans."Journal Batch Name";
+        ItemJnlLine."Line No." := LastLine."Line No." + 10000;
+        ItemJnlLine."Source Code" := ItemJnlTemplate."Source Code";
+        ItemJnlLine."Reason Code" := ItemJnlBatch."Reason Code";
+        ItemJnlLine."Posting No. Series" := ItemJnlBatch."Posting No. Series";
+        if LastLine."Posting Date" <> 0D then
+            ItemJnlLine.Validate("Posting Date", LastLine."Posting Date")
+        else
+            ItemJnlLine.Validate("Posting Date", WorkDate());
+        if LastLine."Document No." <> '' then
+            ItemJnlLine.Validate("Document No.", LastLine."Document No.")
+        else
+            ItemJnlLine.Validate("Document No.", StrSubstNo(DocNoTok, ScannerTrans."Entry No."));
+        ItemJnlLine.Validate("Item No.", ScannerTrans."Item No.");
+        if ScannerTrans."Variant Code" <> '' then
+            ItemJnlLine.Validate("Variant Code", ScannerTrans."Variant Code");
+        ItemJnlLine.Validate("Location Code", ScannerTrans."Location Code");
+        if ScannerTrans."Bin Code" <> '' then
+            ItemJnlLine.Validate("Bin Code", ScannerTrans."Bin Code");
+        ItemJnlLine.Validate("Unit of Measure Code", UnitOfMeasureCode);
+        ItemJnlLine."Phys. Inventory" := true;
+        ItemJnlLine.Validate("Qty. (Calculated)", CalcQty);
+        ItemJnlLine.Validate("Qty. (Phys. Inventory)", ScannerTrans.Quantity);
+        ItemJnlLine.Insert(true);
+
+        ScannerTrans."Journal Line No." := ItemJnlLine."Line No.";
+        ScannerTrans."Document No." := ItemJnlLine."Document No.";
+        ScannerTrans."Result Text" := CopyStr(StrSubstNo(CountLineAddedTxt, Format(ScannerTrans.Quantity), UnitOfMeasureCode, ScannerTrans."Item No.", ScannerTrans."Bin Code"), 1, MaxStrLen(ScannerTrans."Result Text"));
+        ScannerTrans.Status := ScannerTrans.Status::Processed;
+        ScannerTrans."Processed At" := CurrentDateTime();
+        ScannerTrans.Modify();
+    end;
+
+    local procedure CheckCountJournal(ScannerTrans: Record "JKF Scanner Transaction")
+    var
+        ItemJnlTemplate: Record "Item Journal Template";
+    begin
+        ScannerTrans.TestField("Journal Template Name");
+        ScannerTrans.TestField("Journal Batch Name");
+        ItemJnlTemplate.Get(ScannerTrans."Journal Template Name");
+        if (ItemJnlTemplate.Type <> ItemJnlTemplate.Type::"Phys. Inventory") or (ItemJnlTemplate.Name = CountTemplateTok) then
+            Error(NotCountJournalErr, ScannerTrans."Journal Template Name", ScannerTrans."Journal Batch Name");
+    end;
+
+    /// <summary>
+    /// Er linjen talt med scanneren? Ja, hvis der er en optællings-transaktion for linjen, som er
+    /// nyere end linjen selv (linjenumre genbruges, når kontoret beregner lager igen).
+    /// Bruges af API'et "countLines".
+    /// </summary>
+    procedure IsCountedByScanner(ItemJnlLine: Record "Item Journal Line"; var CountedBy: Code[50]; var CountedAt: DateTime): Boolean
+    var
+        ScannerTrans: Record "JKF Scanner Transaction";
+    begin
+        Clear(CountedBy);
+        Clear(CountedAt);
+        ScannerTrans.SetCurrentKey("Journal Template Name", "Journal Batch Name", "Journal Line No.");
+        ScannerTrans.SetRange("Journal Template Name", ItemJnlLine."Journal Template Name");
+        ScannerTrans.SetRange("Journal Batch Name", ItemJnlLine."Journal Batch Name");
+        ScannerTrans.SetRange("Journal Line No.", ItemJnlLine."Line No.");
+        ScannerTrans.SetFilter(Type, '%1|%2', ScannerTrans.Type::CountLine, ScannerTrans.Type::CountAddLine);
+        ScannerTrans.SetRange(Status, ScannerTrans.Status::Processed);
+        ScannerTrans.SetRange("Item No.", ItemJnlLine."Item No.");
+        ScannerTrans.SetRange("Bin Code", ItemJnlLine."Bin Code");
+        // Et minuts slør: ved "Tilføj linie" oprettes linjen og transaktionen i samme kald.
+        ScannerTrans.SetFilter("Processed At", '>=%1', ItemJnlLine.SystemCreatedAt - 60000);
+        if not ScannerTrans.FindLast() then
+            exit(false);
+        CountedBy := ScannerTrans."User ID";
+        CountedAt := ScannerTrans."Processed At";
+        exit(true);
     end;
     #endregion
 
