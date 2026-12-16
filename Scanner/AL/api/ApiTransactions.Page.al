@@ -4,8 +4,9 @@
 ///                  (+ serialNumbers "SN1|SN2" for serienummervarer, lotNumber for lotvarer)
 ///   UnplannedCount: itemNumber, locationCode, binCode, unitOfMeasureCode, quantity (optalt antal)
 ///                  -> resultText (difference er bogført via lageropgørelseskladde)
-///   PickLine:      activityNumber, activityLineNumber, quantity  (gemmes som "Afventer")
-///   PickRegister:  activityNumber  (registrerer pluk med de afventende linjer)
+///   PickLine:      activityNumber, activityLineNumber, quantity, registerId  (gemmes som "Afventer")
+///   PickRegister:  activityNumber, registerId, lineNumbers  (registrerer de afventende linjer med samme
+///                  registerId; lineNumbers = kun disse linjer, så appen kan bogføre det der ikke fejler)
 ///   PickRefreshBins: activityNumber, skipLineNumbers  (tag-linjer hvis placering ikke længere
 ///                  har nok, får ny placering; quantity = antal ændrede linjer, resultText = besked)
 ///   AttachPhoto:   sourceNumber (salgsordrenr.), fileName, fileContentBase64
@@ -70,6 +71,8 @@ page 50347 "JKF API Transactions"
                 field(journalTemplateName; Rec."Journal Template Name") { }
                 field(journalBatchName; Rec."Journal Batch Name") { }
                 field(journalLineNumber; Rec."Journal Line No.") { }
+                field(registerId; Rec."Register Id") { }
+                field(lineNumbers; Rec."Line Nos.") { }
             }
         }
     }

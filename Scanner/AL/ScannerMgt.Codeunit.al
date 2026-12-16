@@ -803,8 +803,13 @@ codeunit 50340 "JKF Scanner Mgt."
         PendingTrans: Record "JKF Scanner Transaction";
         TakeLine: Record "Warehouse Activity Line";
         WhseActivRegister: Codeunit "Whse.-Activity-Register";
+        OnlyLineNos: List of [Integer];
+        UsedEntryNos: List of [Integer];
+        EntryNo: Integer;
     begin
         WhseActivHeader.Get(WhseActivHeader.Type::Pick, ScannerTrans."Activity No.");
+        if ScannerTrans."Line Nos." <> '' then
+            ParseLineNos(ScannerTrans."Line Nos.", OnlyLineNos);
         ScannerTrans."Location Code" := WhseActivHeader."Location Code";
 
         // 1) Nulstil "Håndteringsantal" på alle linjer, så kun det scannede bliver registreret.
@@ -823,10 +828,16 @@ codeunit 50340 "JKF Scanner Mgt."
         PendingTrans.SetRange(Type, PendingTrans.Type::PickLine);
         PendingTrans.SetRange("Activity No.", WhseActivHeader."No.");
         PendingTrans.SetRange(Status, PendingTrans.Status::Pending);
+        // Nyere app: kun linjer fra dette tryk på Bogfør (rester fra fejlede forsøg tælles ikke med)
+        if ScannerTrans."Register Id" <> '' then
+            PendingTrans.SetRange("Register Id", ScannerTrans."Register Id");
         if PendingTrans.FindSet() then
             repeat
-                TakeLine.Get(TakeLine."Activity Type"::Pick, WhseActivHeader."No.", PendingTrans."Activity Line No.");
-                AddQtyToHandle(TakeLine, PendingTrans.Quantity, PendingTrans."Package No.");
+                if (OnlyLineNos.Count() = 0) or OnlyLineNos.Contains(PendingTrans."Activity Line No.") then begin
+                    TakeLine.Get(TakeLine."Activity Type"::Pick, WhseActivHeader."No.", PendingTrans."Activity Line No.");
+                    AddQtyToHandle(TakeLine, PendingTrans.Quantity, PendingTrans."Package No.");
+                    UsedEntryNos.Add(PendingTrans."Entry No.");
+                end;
             until PendingTrans.Next() = 0;
 
         // 3) Registrér med standard-codeunit.
@@ -841,8 +852,12 @@ codeunit 50340 "JKF Scanner Mgt."
         WhseActivRegister.ShowHideDialog(true);
         WhseActivRegister.Run(WhseActivLine);
 
-        PendingTrans.ModifyAll("Processed At", CurrentDateTime());
-        PendingTrans.ModifyAll(Status, PendingTrans.Status::Processed);
+        foreach EntryNo in UsedEntryNos do begin
+            PendingTrans.Get(EntryNo);
+            PendingTrans.Status := PendingTrans.Status::Processed;
+            PendingTrans."Processed At" := CurrentDateTime();
+            PendingTrans.Modify();
+        end;
         ScannerTrans.Status := ScannerTrans.Status::Processed;
         ScannerTrans."Processed At" := CurrentDateTime();
         ScannerTrans.Modify();

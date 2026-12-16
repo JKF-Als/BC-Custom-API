@@ -116,6 +116,11 @@ table 50340 "JKF Scanner Transaction"
         {
             Caption = 'Kladdelinjenr.';
         }
+        field(47; "Register Id"; Text[50])
+        {
+            Caption = 'Registrerings-id';
+            ToolTip = 'Pluk: hvert tryk på Bogfør i appen har sit eget id. Kun pluklinjer med samme id registreres, så rester fra tidligere forsøg ikke tælles med.';
+        }
         field(50; "User ID"; Code[50])
         {
             Caption = 'Bruger-id';
@@ -134,6 +139,11 @@ table 50340 "JKF Scanner Transaction"
         {
             Caption = 'Spring linjer over';
             ToolTip = 'Kommasepareret liste af pluklinjenumre, som allerede er scannet i appen og derfor ikke må få ny placering.';
+        }
+        field(62; "Line Nos."; Text[2048])
+        {
+            Caption = 'Kun disse linjer';
+            ToolTip = 'Pluk: kommasepareret liste af pluklinjenumre, der skal registreres i dette kald. Tom = alle afventende linjer med samme registrerings-id.';
         }
         field(61; "Result Text"; Text[250])
         {
