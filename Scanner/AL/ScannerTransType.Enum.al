@@ -26,4 +26,8 @@ enum 50340 "JKF Scanner Trans. Type"
     {
         Caption = 'Uplanlagt optælling';
     }
+    value(6; AttachPhoto)
+    {
+        Caption = 'Vedhæft billede';
+    }
 }

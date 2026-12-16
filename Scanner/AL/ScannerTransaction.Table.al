@@ -88,6 +88,20 @@ table 50340 "JKF Scanner Transaction"
         {
             Caption = 'Bilagsnr.';
         }
+        field(41; "Source No."; Code[20])
+        {
+            Caption = 'Ordrenr.';
+            ToolTip = 'Salgsordrenr. som billedet skal vedhæftes (vedhæft billede).';
+        }
+        field(42; "File Name"; Text[250])
+        {
+            Caption = 'Filnavn';
+        }
+        field(43; "Source Table Caption"; Text[50])
+        {
+            Caption = 'Vedhæftet til';
+            Editable = false;
+        }
         field(50; "User ID"; Code[50])
         {
             Caption = 'Bruger-id';

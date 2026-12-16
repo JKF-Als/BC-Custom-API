@@ -1,6 +1,9 @@
 codeunit 50340 "JKF Scanner Mgt."
 {
-    Permissions = tabledata "JKF Scanner Transaction" = rimd;
+    Permissions = tabledata "JKF Scanner Transaction" = rimd,
+                  tabledata "Document Attachment" = rim,
+                  tabledata "Sales Header" = r,
+                  tabledata "Sales Invoice Header" = r;
 
     var
         ReclassTemplateTok: Label 'JKFSCAN', Locked = true;
@@ -25,6 +28,14 @@ codeunit 50340 "JKF Scanner Mgt."
         CountNoDiffTxt: Label 'Ingen difference: %1 %2 på %3.', Comment = '%1 = Antal, %2 = Enhed, %3 = Placering';
         CountPostedTxt: Label 'Optalt %1 %2 på %3 (var %4). Reguleret med %5.', Comment = '%1 = Optalt, %2 = Enhed, %3 = Placering, %4 = Beregnet, %5 = Difference';
         SerialTwiceErr: Label 'Serienummer %1 er skannet mere end én gang.', Comment = '%1 = Serienr.';
+        FileContentBase64: Text;
+        NoOrderNoErr: Label 'Angiv et salgsordrenr.';
+        NoPhotoErr: Label 'Der er intet billede at vedhæfte.';
+        OrderNotFoundErr: Label 'Salgsordre %1 findes ikke, og der er ingen bogført salgsfaktura til den.', Comment = '%1 = Ordrenr.';
+        SalesOrderTxt: Label 'Salgsordre';
+        PostedInvoiceTxt: Label 'Bogført salgsfaktura';
+        PhotoAttachedTxt: Label 'Billedet er vedhæftet %1 %2.', Comment = '%1 = Salgsordre/Bogført salgsfaktura, %2 = Nr.';
+        PhotoFileNameTok: Label 'Foto %1.jpg', Locked = true, Comment = '%1 = Dato og tid';
 
     /// <summary>Kaldes fra API'et når appen POST'er en transaktion.</summary>
     procedure Process(var ScannerTrans: Record "JKF Scanner Transaction")
@@ -42,8 +53,74 @@ codeunit 50340 "JKF Scanner Mgt."
                 RefreshPickBins(ScannerTrans);
             ScannerTrans.Type::UnplannedCount:
                 PostUnplannedCount(ScannerTrans);
+            ScannerTrans.Type::AttachPhoto:
+                AttachPhoto(ScannerTrans);
         end;
     end;
+
+    /// <summary>Billedet til "vedhæft billede" (base64). Sættes af API-siden før Process.</summary>
+    procedure SetFileContent(Base64: Text)
+    begin
+        FileContentBase64 := Base64;
+    end;
+
+    #region Vedhæft billede
+    /// <summary>
+    /// Vedhæfter et billede fra scanneren. Findes salgsordren stadig, vedhæftes den. Er ordren
+    /// bogført (og slettet), vedhæftes den seneste bogførte salgsfaktura med det ordrenr.
+    /// Et fakturanr. kan også angives direkte.
+    /// </summary>
+    local procedure AttachPhoto(var ScannerTrans: Record "JKF Scanner Transaction")
+    var
+        SalesHeader: Record "Sales Header";
+        SalesInvHeader: Record "Sales Invoice Header";
+        DocAttachment: Record "Document Attachment";
+        TempBlob: Codeunit "Temp Blob";
+        Base64Convert: Codeunit "Base64 Convert";
+        RecRef: RecordRef;
+        OutStr: OutStream;
+        InStr: InStream;
+        FileName: Text;
+        AttachedTo: Text;
+        DocNo: Code[20];
+    begin
+        if ScannerTrans."Source No." = '' then
+            Error(NoOrderNoErr);
+        if FileContentBase64 = '' then
+            Error(NoPhotoErr);
+
+        if SalesHeader.Get(SalesHeader."Document Type"::Order, ScannerTrans."Source No.") then begin
+            RecRef.GetTable(SalesHeader);
+            AttachedTo := SalesOrderTxt;
+            DocNo := SalesHeader."No.";
+        end else begin
+            SalesInvHeader.SetCurrentKey("Order No.");
+            SalesInvHeader.SetRange("Order No.", ScannerTrans."Source No.");
+            if not SalesInvHeader.FindLast() then
+                if not SalesInvHeader.Get(ScannerTrans."Source No.") then
+                    Error(OrderNotFoundErr, ScannerTrans."Source No.");
+            RecRef.GetTable(SalesInvHeader);
+            AttachedTo := PostedInvoiceTxt;
+            DocNo := SalesInvHeader."No.";
+        end;
+
+        TempBlob.CreateOutStream(OutStr);
+        Base64Convert.FromBase64(FileContentBase64, OutStr);
+        TempBlob.CreateInStream(InStr);
+
+        FileName := ScannerTrans."File Name";
+        if FileName = '' then
+            FileName := StrSubstNo(PhotoFileNameTok, Format(CurrentDateTime(), 0, '<Year4>-<Month,2>-<Day,2> <Hours24,2><Minutes,2><Seconds,2>'));
+        DocAttachment.SaveAttachmentFromStream(InStr, RecRef, FileName);
+
+        ScannerTrans."Document No." := DocNo;
+        ScannerTrans."Source Table Caption" := CopyStr(AttachedTo, 1, MaxStrLen(ScannerTrans."Source Table Caption"));
+        ScannerTrans."Result Text" := CopyStr(StrSubstNo(PhotoAttachedTxt, AttachedTo, DocNo), 1, MaxStrLen(ScannerTrans."Result Text"));
+        ScannerTrans.Status := ScannerTrans.Status::Processed;
+        ScannerTrans."Processed At" := CurrentDateTime();
+        ScannerTrans.Modify();
+    end;
+    #endregion
 
     #region Skift standardplacering
     /// <summary>

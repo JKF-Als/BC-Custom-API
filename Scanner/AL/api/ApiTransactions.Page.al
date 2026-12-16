@@ -8,6 +8,9 @@
 ///   PickRegister:  activityNumber  (registrerer pluk med de afventende linjer)
 ///   PickRefreshBins: activityNumber, skipLineNumbers  (tag-linjer hvis placering ikke længere
 ///                  har nok, får ny placering; quantity = antal ændrede linjer, resultText = besked)
+///   AttachPhoto:   sourceNumber (salgsordrenr.), fileName, fileContentBase64
+///                  -> vedhæftes salgsordren, eller den bogførte salgsfaktura hvis ordren er bogført.
+///                  documentNumber = ordre-/fakturanr., attachedTo = 'Salgsordre' / 'Bogført salgsfaktura'
 /// </summary>
 page 50347 "JKF API Transactions"
 {
@@ -54,15 +57,24 @@ page 50347 "JKF API Transactions"
                 field(processedAt; Rec."Processed At") { Editable = false; }
                 field(skipLineNumbers; Rec."Skip Line Nos.") { }
                 field(resultText; Rec."Result Text") { Editable = false; }
+                field(sourceNumber; Rec."Source No.") { }
+                field(fileName; Rec."File Name") { }
+                field(attachedTo; Rec."Source Table Caption") { Editable = false; }
+                field(fileContentBase64; FileContentBase64) { }
             }
         }
     }
+
+    var
+        // Billedet (vedhæft billede) gemmes ikke i transaktionen, kun som vedhæftet fil.
+        FileContentBase64: Text;
 
     trigger OnInsertRecord(BelowxRec: Boolean): Boolean
     var
         ScannerMgt: Codeunit "JKF Scanner Mgt.";
     begin
         Rec.Insert(true);
+        ScannerMgt.SetFileContent(FileContentBase64);
         ScannerMgt.Process(Rec);
         exit(false);
     end;
