@@ -56,23 +56,37 @@ page 50349 "JKF API Count Lines"
         CountedBy: Code[50];
         CountedAt: DateTime;
         ItemTracked: Boolean;
+        // Varesporingskoder slås kun op én gang pr. kald (hastighed på scanneren)
+        TrackedByCode: Dictionary of [Code[10], Boolean];
+        ScannerMgt: Codeunit "JKF Scanner Mgt.";
 
     trigger OnAfterGetRecord()
     var
         Item: Record Item;
-        ItemTrackingCode: Record "Item Tracking Code";
-        ScannerMgt: Codeunit "JKF Scanner Mgt.";
     begin
         Description2 := '';
         ItemTracked := false;
+        Item.SetLoadFields("Description 2", "Item Tracking Code");
         if Item.Get(Rec."Item No.") then begin
             Description2 := Item."Description 2";
             if Item."Item Tracking Code" <> '' then
-                if ItemTrackingCode.Get(Item."Item Tracking Code") then
-                    ItemTracked :=
-                        ItemTrackingCode."SN Specific Tracking" or ItemTrackingCode."SN Warehouse Tracking" or
-                        ItemTrackingCode."Lot Specific Tracking" or ItemTrackingCode."Lot Warehouse Tracking";
+                ItemTracked := IsTrackingCode(Item."Item Tracking Code");
         end;
         Counted := ScannerMgt.IsCountedByScanner(Rec, CountedBy, CountedAt);
+    end;
+
+    local procedure IsTrackingCode(TrackingCode: Code[10]): Boolean
+    var
+        ItemTrackingCode: Record "Item Tracking Code";
+        Tracked: Boolean;
+    begin
+        if TrackedByCode.Get(TrackingCode, Tracked) then
+            exit(Tracked);
+        if ItemTrackingCode.Get(TrackingCode) then
+            Tracked :=
+                ItemTrackingCode."SN Specific Tracking" or ItemTrackingCode."SN Warehouse Tracking" or
+                ItemTrackingCode."Lot Specific Tracking" or ItemTrackingCode."Lot Warehouse Tracking";
+        TrackedByCode.Add(TrackingCode, Tracked);
+        exit(Tracked);
     end;
 }

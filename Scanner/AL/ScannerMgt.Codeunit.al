@@ -355,6 +355,7 @@ codeunit 50340 "JKF Scanner Mgt."
     begin
         Clear(CountedBy);
         Clear(CountedAt);
+        ScannerTrans.SetLoadFields("User ID", "Processed At");
         ScannerTrans.SetCurrentKey("Journal Template Name", "Journal Batch Name", "Journal Line No.");
         ScannerTrans.SetRange("Journal Template Name", ItemJnlLine."Journal Template Name");
         ScannerTrans.SetRange("Journal Batch Name", ItemJnlLine."Journal Batch Name");

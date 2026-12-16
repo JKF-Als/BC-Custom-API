@@ -91,6 +91,7 @@ page 50348 "JKF API Count Journals"
             ReleasedToMobile := RecRef.Field(MobileFieldNo).Value();
         end;
 
+        ItemJnlLine.SetLoadFields("Location Code");
         ItemJnlLine.SetRange("Journal Template Name", Rec."Journal Template Name");
         ItemJnlLine.SetRange("Journal Batch Name", Rec.Name);
         NoOfLines := ItemJnlLine.Count();
