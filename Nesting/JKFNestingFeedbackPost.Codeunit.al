@@ -36,9 +36,11 @@ codeunit 50364 "JKF Nesting Feedback Post"
         QtyErr: Label 'Antal skal være større end 0.';
         FirmPlannedTxt: Label 'Ordre %1 er fastlagt. Frigiv den, og behandl tilbagemeldingen igen.', Comment = '%1 = Ordrenr.';
         NotFoundTxt: Label 'Ordre %1 findes ikke som frigivet ordre med vare %2.', Comment = '%1 = Ordrenr., %2 = Varenr.';
+        CutOpFinishedTxt: Label 'Skæreoperationen (%1) på ordre %2 linje %3 er allerede færdigmeldt. Der lægges ingen afgang.', Comment = '%1 = Operationsnr., %2 = Ordrenr., %3 = Linjenr.';
         NoCutOpTxt: Label 'Ordre %1 linje %2 har ingen skæreoperation på %3.', Comment = '%1 = Ordrenr., %2 = Linjenr., %3 = Arbejdscentre';
         OutputTxt: Label 'Afgang %1 stk.', Comment = '%1 = Antal';
         WaitPartsTxt: Label 'Ingen afgang endnu: venter på flere dele til varen.';
+        WhsePickTxt: Label ' Lokationen kræver pluk af pladen, så forbruget bogføres via pluk og ikke herfra.';
         AutoFlushTxt: Label ' Pladen afløftes automatisk på ordren, så forbruget er ikke lagt i kladden.';
         NotOnBomTxt: Label ' Pladen står ikke på ordrens komponenter. Forbruget er lagt på ordren alligevel.';
         ConsTxt: Label ' Forbrug %1 kg.', Comment = '%1 = Kg';
@@ -116,6 +118,8 @@ codeunit 50364 "JKF Nesting Feedback Post"
                 OnBom := FindPlateComponent(SheetReport, ProdOrderLine, ProdOrderComp);
                 if OnBom and (ProdOrderComp."Flushing Method" <> ProdOrderComp."Flushing Method"::Manual) then
                     Note := AutoFlushTxt
+                else if PickRequired(ProdOrderLine, ProdOrderComp, OnBom) then
+                    Note := WhsePickTxt
                 else begin
                     ConsKg := SetGroupShares(SheetReport, ReportLine, NewLines, TotalWeight);
                     if ConsKg > 0 then begin
@@ -178,8 +182,15 @@ codeunit 50364 "JKF Nesting Feedback Post"
         ReportLine."Prod. Order Line No." := ProdOrderLine."Line No.";
         ReportLine."Item No." := ProdOrderLine."Item No.";
         if not FindCutOperation(SheetReport, ProdOrderLine, RoutingLine) then begin
-            SetLineStatus(ReportLine, ReportLine.Status::Error,
-                StrSubstNo(NoCutOpTxt, ProdOrderLine."Prod. Order No.", ProdOrderLine."Line No.", CutWorkCentersFilter(SheetReport)));
+            // En færdigmeldt skæreoperation ville få BC til at spørge "Vil du bogføre afgang for den færdige
+            // operation?". Et API kan ikke svare på spørgsmål, så linjen får en fejl i stedet.
+            RoutingLine.SetRange("Routing Status");
+            if RoutingLine.FindFirst() then
+                SetLineStatus(ReportLine, ReportLine.Status::Error,
+                    StrSubstNo(CutOpFinishedTxt, RoutingLine."Operation No.", ProdOrderLine."Prod. Order No.", ProdOrderLine."Line No."))
+            else
+                SetLineStatus(ReportLine, ReportLine.Status::Error,
+                    StrSubstNo(NoCutOpTxt, ProdOrderLine."Prod. Order No.", ProdOrderLine."Line No.", CutWorkCentersFilter(SheetReport)));
             exit;
         end;
         ReportLine.Status := ReportLine.Status::InJournal;
@@ -221,6 +232,7 @@ codeunit 50364 "JKF Nesting Feedback Post"
         RoutingLine.SetRange("Routing Reference No.", ProdOrderLine."Routing Reference No.");
         RoutingLine.SetRange("Routing No.", ProdOrderLine."Routing No.");
         RoutingLine.SetFilter("Work Center No.", CutWorkCentersFilter(SheetReport));
+        RoutingLine.SetFilter("Routing Status", '<>%1', RoutingLine."Routing Status"::Finished);
         exit(RoutingLine.FindFirst());
     end;
 
@@ -316,6 +328,25 @@ codeunit 50364 "JKF Nesting Feedback Post"
                 end;
             until ReportLine.Next() = 0;
         exit(Sum);
+    end;
+
+    /// <summary>
+    /// Kræver lokationen lagerpluk af komponenter til produktion, kan forbruget ikke bogføres fra en kladde,
+    /// før pladen er plukket. Så overlades pladeforbruget til pluk/afløftning, og der lægges kun afgang.
+    /// </summary>
+    local procedure PickRequired(ProdOrderLine: Record "Prod. Order Line"; ProdOrderComp: Record "Prod. Order Component"; OnBom: Boolean): Boolean
+    var
+        Location: Record Location;
+        LocationCode: Code[10];
+    begin
+        LocationCode := ProdOrderLine."Location Code";
+        if OnBom then
+            LocationCode := ProdOrderComp."Location Code";
+        if not Location.Get(LocationCode) then
+            exit(false);
+        exit(Location."Prod. Consump. Whse. Handling" in
+            [Location."Prod. Consump. Whse. Handling"::"Warehouse Pick (mandatory)",
+             Location."Prod. Consump. Whse. Handling"::"Inventory Pick/Movement"]);
     end;
 
     local procedure FindPlateComponent(SheetReport: Record "JKF Nesting Sheet Report"; ProdOrderLine: Record "Prod. Order Line"; var ProdOrderComp: Record "Prod. Order Component"): Boolean
