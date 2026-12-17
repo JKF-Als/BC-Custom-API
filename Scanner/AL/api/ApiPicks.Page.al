@@ -15,7 +15,8 @@ page 50343 "JKF API Picks"
     InsertAllowed = false;
     ModifyAllowed = false;
     DeleteAllowed = false;
-    DataAccessIntent = ReadOnly;
+    // ReadWrite: appen henter plukket igen lige efter bogføring, og den skrivebeskyttede kopi kan være bagud.
+    DataAccessIntent = ReadWrite;
 
     layout
     {
