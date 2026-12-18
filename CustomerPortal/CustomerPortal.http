@@ -1,0 +1,88 @@
+# Customer portal APIs. Manual tests with VS Code REST Client.
+# Replace @token with a real bearer token. Never commit a token.
+@tenant = 67c998ad-883d-4441-8709-30a73ec72cb6
+@environment = DK_Test
+@companyId = 45342618-9928-ed11-97e8-000d3a652983
+@customerNo = 10482
+@token = <token>
+@base = https://api.businesscentral.dynamics.com/v2.0/{{tenant}}/{{environment}}/api/jkf/portal/v1.0/companies({{companyId}})
+
+### Open quotes and orders for one customer
+GET {{base}}/portalSalesHeaders?$filter=customerNumber eq '{{customerNo}}'
+Authorization: Bearer {{token}}
+
+### Only documents changed since the last sync (nightly job)
+GET {{base}}/portalSalesHeaders?$filter=customerNumber eq '{{customerNo}}' and lastModifiedAt gt 2026-12-13T00:00:00Z
+Authorization: Bearer {{token}}
+
+### Lines of one order
+GET {{base}}/portalSalesLines?$filter=documentType eq 'Order' and documentNumber eq 'SO-104582'
+Authorization: Bearer {{token}}
+
+### Archived (delivered) orders
+GET {{base}}/portalArchiveHeaders?$filter=customerNumber eq '{{customerNo}}' and documentType eq 'Order'
+Authorization: Bearer {{token}}
+
+### Lines of one archived order (use the highest versionNumber)
+GET {{base}}/portalArchiveLines?$filter=documentType eq 'Order' and documentNumber eq 'SO-104190' and versionNumber eq 2
+Authorization: Bearer {{token}}
+
+### Delivery notes for one order
+GET {{base}}/portalShipmentHeaders?$filter=orderNumber eq 'SO-104582'
+Authorization: Bearer {{token}}
+
+### Invoices for one order
+GET {{base}}/portalInvoiceHeaders?$filter=orderNumber eq 'SO-104582'
+Authorization: Bearer {{token}}
+
+### Packing notes for one order
+GET {{base}}/portalPackingNotes?$filter=salesOrderNumber eq 'SO-104582'
+Authorization: Bearer {{token}}
+
+### Packing notes for one customer (what the OCT sync asks for)
+GET {{base}}/portalPackingNotes?$filter=customerNumber eq '{{customerNo}}'
+Authorization: Bearer {{token}}
+
+### Render one packing note (one colli) as PDF. documentNumber = Packing Note Header_EVAS No.
+POST {{base}}/portalDocumentPdfs
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "documentType": "PackingList",
+  "documentNumber": "PN-000001",
+  "customerNumber": "{{customerNo}}"
+}
+
+### Render the spare parts list of one delivery note as PDF (only when hasSparePartList is true)
+POST {{base}}/portalDocumentPdfs
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "documentType": "SparePartList",
+  "documentNumber": "SF-000001",
+  "customerNumber": "{{customerNo}}"
+}
+
+### Render one delivery note as PDF (returns pdfBase64)
+POST {{base}}/portalDocumentPdfs
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "documentType": "Shipment",
+  "documentNumber": "SF-000001",
+  "customerNumber": "{{customerNo}}"
+}
+
+### Must fail: wrong customer for the document
+POST {{base}}/portalDocumentPdfs
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "documentType": "Shipment",
+  "documentNumber": "SF-000001",
+  "customerNumber": "99999"
+}
