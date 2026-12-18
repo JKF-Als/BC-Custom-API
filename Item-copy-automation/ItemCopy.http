@@ -1,0 +1,40 @@
+
+@baseUrl = https://api.businesscentral.dynamics.com/v2.0/67c998ad-883d-4441-8709-30a73ec72cb6/DK_Test/api/jkf/integration/v1.0/companies(45342618-9928-ed11-97e8-000d3a652983)
+@token = REPLACE_WITH_ACCESS_TOKEN
+
+### Copy one item. Send one request per item to copy many items.
+# Install extension. No registration in Web Services is needed.
+# Assign JKF ITEM COPY API plus normal permissions to create items.
+POST {{baseUrl}}/itemCopies
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "sourceItemNo": "1000",
+  "targetItemNo": "1000-COPY",
+  "description": "New description",
+  "description2": ""
+}
+
+### Copy with the next number from the item number series.
+POST {{baseUrl}}/itemCopies
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "sourceItemNo": "1000"
+}
+
+# Response includes newItemNo and newItemId.
+# Uses BC's standard "Copy Item" logic (codeunit 730), same as the item card action.
+# targetItemNo blank: uses targetNoSeries, or Inventory Setup "Item Nos." if that is blank too.
+# targetItemNo set: the "Item Nos." series must allow manual numbers, and the number must be free.
+# description/description2 blank: the new item keeps the source item's text.
+# Copied by default: units of measure, dimensions, picture, comments, variants,
+# translations, extended texts, BOM components, item vendors, attributes, item references.
+# Not copied by default: sales/purchase prices and line discounts. Set copy* = true to change.
+# The new item points to the same Production BOM No. as the source (standard BC behaviour).
+# Any error rolls back the whole copy. Explicit COMMIT calls are ignored.
+# Temporary response buffer only; GET does not return request history.
+# Before production, test in DK_Test: number series, manual number, existing
+# target number, missing source item, and each copy* option.
