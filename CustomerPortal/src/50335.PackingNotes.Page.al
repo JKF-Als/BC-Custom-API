@@ -7,7 +7,7 @@ using Microsoft.Warehouse.History;
 // One warehouse shipment can have several packing notes, because one shipment can have several pallets.
 // Read-only. The OCT filters on customerNumber (and lastModifiedAt for the nightly job).
 // The PDF of one packing note is report 60016 "Packing List_EVAS" (see codeunit "JKF Portal Pdf Builder").
-page 50364 "JKF Portal Packing Notes"
+page 50335 "JKF Portal Packing Notes"
 {
     PageType = API;
     APIPublisher = 'jkf';

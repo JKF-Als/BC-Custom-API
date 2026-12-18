@@ -6,7 +6,7 @@ using Microsoft.Sales.History;
 // Customer portal (myJKF): posted sales shipments (delivery notes).
 // Read-only. The OCT filters on orderNumber or customerNumber.
 // A posted shipment never changes, so the OCT fetches each one only once.
-page 50361 "JKF Portal Shipment Headers"
+page 50332 "JKF Portal Shipment Headers"
 {
     PageType = API;
     APIPublisher = 'jkf';

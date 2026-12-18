@@ -4,7 +4,7 @@ using Microsoft.Sales.History;
 
 // Customer portal (myJKF): lines of posted sales shipments.
 // Read-only. The OCT filters on documentNumber (the shipment number) or orderNumber.
-page 50362 "JKF Portal Shipment Lines"
+page 50333 "JKF Portal Shipment Lines"
 {
     PageType = API;
     APIPublisher = 'jkf';

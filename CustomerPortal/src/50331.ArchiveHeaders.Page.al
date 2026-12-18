@@ -6,7 +6,7 @@ using Microsoft.Sales.Archive;
 // BC deletes an order from "Sales Header" when it is fully shipped and invoiced,
 // so delivered orders must be read from the archive.
 // One document can have several archive versions. The OCT keeps the highest versionNumber.
-page 50360 "JKF Portal Archive Headers"
+page 50331 "JKF Portal Archive Headers"
 {
     PageType = API;
     APIPublisher = 'jkf';

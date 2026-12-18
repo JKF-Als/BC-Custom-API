@@ -1,19 +1,19 @@
 namespace JKF.CustomerPortal;
 
-using Microsoft.Sales.Archive;
+using Microsoft.Sales.Document;
 
-// Customer portal (myJKF): lines of archived sales quotes and sales orders.
-// Needed for delivered orders, because BC deletes the open order lines.
-// The OCT filters on documentNumber and versionNumber (the highest version).
-page 50366 "JKF Portal Archive Lines"
+// Customer portal (myJKF): lines of open sales quotes and sales orders.
+// Read-only. The OCT filters on documentNumber.
+// quantityShipped and quantityInvoiced drive the progress bar in the portal.
+page 50330 "JKF Portal Sales Lines"
 {
     PageType = API;
     APIPublisher = 'jkf';
     APIGroup = 'portal';
     APIVersion = 'v1.0';
-    EntityName = 'portalArchiveLine';
-    EntitySetName = 'portalArchiveLines';
-    SourceTable = "Sales Line Archive";
+    EntityName = 'portalSalesLine';
+    EntitySetName = 'portalSalesLines';
+    SourceTable = "Sales Line";
     SourceTableView = where("Document Type" = filter(Quote | Order));
     ODataKeyFields = SystemId;
     InsertAllowed = false;
@@ -30,10 +30,9 @@ page 50366 "JKF Portal Archive Lines"
             repeater(General)
             {
                 field(id; Rec.SystemId) { }
+                field(lastModifiedAt; Rec.SystemModifiedAt) { }
                 field(documentType; Rec."Document Type") { }
                 field(documentNumber; Rec."Document No.") { }
-                field(versionNumber; Rec."Version No.") { }
-                field(occurrenceNumber; Rec."Doc. No. Occurrence") { }
                 field(lineNumber; Rec."Line No.") { }
                 field(customerNumber; Rec."Sell-to Customer No.") { }
                 field(lineType; Rec.Type) { }
@@ -44,6 +43,8 @@ page 50366 "JKF Portal Archive Lines"
                 field(unitOfMeasureCode; Rec."Unit of Measure Code") { }
                 field(quantityShipped; Rec."Quantity Shipped") { }
                 field(quantityInvoiced; Rec."Quantity Invoiced") { }
+                field(outstandingQuantity; Rec."Outstanding Quantity") { }
+                field(shipmentDate; Rec."Shipment Date") { }
                 field(lineAmount; Rec."Line Amount") { }
             }
         }

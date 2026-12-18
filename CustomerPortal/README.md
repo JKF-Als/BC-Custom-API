@@ -19,14 +19,14 @@ Customers see their own quotes, orders and documents in myJKF.
 | Entity set | Object | Source table | Used for |
 |---|---|---|---|
 | `portalSalesHeaders` | page 50358 | Sales Header (Quote, Order) | Order list, status, dates |
-| `portalSalesLines` | page 50359 | Sales Line | Order lines, quantity shipped and invoiced (progress bar) |
-| `portalArchiveHeaders` | page 50360 | Sales Header Archive | Delivered orders (BC deletes fully invoiced orders) |
-| `portalArchiveLines` | page 50366 | Sales Line Archive | Lines of delivered orders |
-| `portalShipmentHeaders` | page 50361 | Sales Shipment Header | Delivery notes, "Shipped" step. `hasSparePartList` = the shipment has serial numbers |
-| `portalShipmentLines` | page 50362 | Sales Shipment Line | Lines per delivery note |
-| `portalInvoiceHeaders` | page 50363 | Sales Invoice Header | Invoices, "Invoiced" step |
-| `portalPackingNotes` | page 50364 | Packing Note Header_EVAS | Packing lists: one per colli (pallet). Linked to the order, the warehouse shipment (7320) and the posted delivery note |
-| `portalDocumentPdfs` | page 50365 + codeunit 50358 | temporary table 50358 | POST returns one document as base64 PDF |
+| `portalSalesLines` | page 50330 | Sales Line | Order lines, quantity shipped and invoiced (progress bar) |
+| `portalArchiveHeaders` | page 50331 | Sales Header Archive | Delivered orders (BC deletes fully invoiced orders) |
+| `portalArchiveLines` | page 50337 | Sales Line Archive | Lines of delivered orders |
+| `portalShipmentHeaders` | page 50332 | Sales Shipment Header | Delivery notes, "Shipped" step. `hasSparePartList` = the shipment has serial numbers |
+| `portalShipmentLines` | page 50333 | Sales Shipment Line | Lines per delivery note |
+| `portalInvoiceHeaders` | page 50334 | Sales Invoice Header | Invoices, "Invoiced" step |
+| `portalPackingNotes` | page 50335 | Packing Note Header_EVAS | Packing lists: one per colli (pallet). Linked to the order, the warehouse shipment (7320) and the posted delivery note |
+| `portalDocumentPdfs` | page 50336 + codeunit 50358 | temporary table 50358 | POST returns one document as base64 PDF |
 
 CMR documents use the existing `cmr/cmrShipments` API (`CMR/JKF_CMR_API.al`).
 
@@ -55,7 +55,7 @@ A `Quote` or `OrderConfirmation` must also have status Released. The OCT shows o
 
 - **Partner reports in an API call:** 60016 and 60003 are not tested inside an API call yet. Test both in `DK_Test` (see below).
 - **Packing note → delivery note:** the partner app leaves `Sales Shipment No.` empty (0 of 242 packing notes in DK_Test,
-  2026-12-15). Page 50364 finds the delivery note itself: `Source No.` (warehouse shipment, or posted warehouse shipment)
+  2026-12-15). Page 50335 finds the delivery note itself: `Source No.` (warehouse shipment, or posted warehouse shipment)
   → Posted Whse. Shipment Header (7322) → its lines (7323) for the sales order → `Posted Source No.`.
   If the warehouse shipment was posted in parts, only the delivery notes with the packing note's sales lines
   (`Packing Note Line_EVAS."Source Line No."`) are kept. If more than one is left, `salesShipmentNumber` is empty

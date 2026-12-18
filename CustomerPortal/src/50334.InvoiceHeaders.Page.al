@@ -5,7 +5,7 @@ using Microsoft.Sales.History;
 // Customer portal (myJKF): posted sales invoices.
 // Read-only. The OCT filters on orderNumber or customerNumber.
 // remainingAmount can change after posting (payments), so the OCT may refresh it.
-page 50363 "JKF Portal Invoice Headers"
+page 50334 "JKF Portal Invoice Headers"
 {
     PageType = API;
     APIPublisher = 'jkf';

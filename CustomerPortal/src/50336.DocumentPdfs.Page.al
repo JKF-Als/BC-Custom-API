@@ -5,7 +5,7 @@ namespace JKF.CustomerPortal;
 // Body:  { "documentType": "Shipment", "documentNumber": "SF-104582-1", "customerNumber": "10482" }
 // Reply: the same record with fileName and pdfBase64 filled.
 // The source table is temporary, so nothing is stored in BC.
-page 50365 "JKF Portal Document Pdfs"
+page 50336 "JKF Portal Document Pdfs"
 {
     PageType = API;
     APIPublisher = 'jkf';
